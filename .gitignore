@@ -1,0 +1,71 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Build artifacts & executables
+build/
+dist/
+*.spec
+*.spec.bak
+bin/*.exe
+payload.zip
+installer_build/dist/
+installer_build/build/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env*
+!.env.example
+
+# IDE settings
+.vscode/
+.idea/
+
+# Communication queues & runtime directories
+outbox/
+outbox_failed/
+test_outbox/
+scratch/
+temp/
+logs/
+*.tmp
+
+# Sensitive files & tokens
+settings.json
+agent_env*.json
+telegram_user_session*
+*.session
+*.session-journal
+app.lock
+
+# Database & journals
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Windows metadata
+Thumbs.db
+[Dd]esktop.ini
+
+# Logs
+*.log
+*.log.*
+
+# Drafts
+v120_*
+
+# Internal development docs & audit traces
+docs_internal/
+*_AUDIT*
+*AUDIT*
+*HERMES*
+*NEMOTRON*
+ROADMAP*
+*ТЗ*
+ПЛАН_*
+run_hermes*

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "telegram-most": {
+      "command": "python",
+      "args": [
+        "-m",
+        "src.mcp.stdio_server"
+      ],
+      "env": {
+        "TELEGRAM_BRIDGE_ID": "default"
+      }
+    }
+  }
+}

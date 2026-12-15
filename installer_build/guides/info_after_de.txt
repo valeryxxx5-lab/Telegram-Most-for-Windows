@@ -1,0 +1,18 @@
+﻿Die Installation von Telegram Most for Windows v1.4.0 ist abgeschlossen! Kurzanleitung:
+
+1. Symbol im Windows-Infobereich (System Tray):
+   • Nach dem Start erscheint neben der Uhr (ggf. unter „^“) ein Statussymbol: Gelb = Verbindungsaufbau, Grün = Aktiv, Rot = Einrichtung erforderlich.
+   • Ein Rechtsklick auf das Symbol öffnet jederzeit Einstellungen, Sprachauswahl, Protokolle und die Update-Prüfung.
+
+2. Schnelle Ersteinrichtung:
+   • Öffnen Sie „Einstellungen“ (über das Tray-Symbol oder die Startmenü-Verknüpfung „Telegram Most Einstellungen“).
+   • Fügen Sie Ihr Bot-Token von @BotFather ein und hinterlegen Sie Ihre Allowed User ID (oder nutzen Sie die 1-Klick-Kopplung zur automatischen Verknüpfung).
+
+3. Sprache live umschalten (RU / EN / DE / UK):
+   • Sie können die Sprache von Windows-Oberfläche, Tray-Menü und Telegram jederzeit synchron wechseln:
+     — in der unteren Leiste des Einstellungsfensters („🌐 Sprache“);
+     — im System-Tray-Untermenü („🌐 Sprache“);
+     — direkt in Telegram per /lang oder über die Taste „🌐 Sprache“.
+
+4. Integrierter Auto-Updater:
+   • Neue GitHub-Releases werden per SHA-256-Prüfsumme verifiziert und sicher installiert, während Ihre Daten in %APPDATA%\TelegramMost erhalten bleiben.
