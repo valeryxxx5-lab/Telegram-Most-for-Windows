@@ -67,6 +67,9 @@ STRINGS = {
     "gui.upd_status_latest": "✅ You are running the latest version",
     "gui.upd_status_inactive": "⚠️ Update service is inactive",
     "gui.upd_status_error": "⚠️ Error: {error}",
+    "gui.upd_install_now": "⬇️ Install v{version}",
+    "gui.upd_downloading": "⏳ Downloading v{version} ({pct}%)...",
+    "gui.upd_applying": "🔄 Installing v{version} & restarting...",
 
     # --- Settings GUI: Gateway Tab ---
     "gui.gw_header": "Local REST Gateway & MCP Proxy",
@@ -253,6 +256,7 @@ STRINGS = {
     "cmd.watch": "👁️ Personal Chat Monitoring",
     "cmd.chat": "🔀 Switch Conversation / Project",
     "cmd.status": "📊 Bridge Status & Diagnostics",
+    "cmd.update": "🔄 Check for application updates",
     "cmd.lang": "🌐 Switch Language (RU/EN/DE/UK)",
     "cmd.start": "🚀 Main Menu & Welcome",
 
@@ -534,6 +538,10 @@ STRINGS = {
     "updater.btn_later": "❌ Remind Me Later",
     "updater.checking_toast": "Checking GitHub for updates...",
     "updater.up_to_date_msg": "✅ You already have the latest version (**v{version}**).",
+    "tray.upd_confirm_title": "Telegram Most Update Available",
+    "tray.upd_confirm_body": "A new version of Telegram Most (v{version}) is available.\n\nDownload and install it now?",
+    "updater.post_update_ok": "✅ Telegram Most update to v{version} completed successfully! The bridge is back online.",
+    "updater.post_update_rollback": "⚠️ Update to v{target} did not succeed — rolled back to v{current}.",
     "updater.not_init": "⚠️ Update service is not initialized.",
     "updater.later_toast": "Reminder for v{version} postponed.",
     "updater.later_msg": "⏸ Update to **v{version}** postponed. You can start it anytime from the «Status» menu.",

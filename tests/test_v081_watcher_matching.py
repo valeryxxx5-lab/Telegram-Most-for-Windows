@@ -69,7 +69,7 @@ class TestWatcherMatchingV081(unittest.TestCase):
     def test_3_match_by_chat_title_group(self):
         """Test matching group chats by title."""
         self.config.add_watched_target(
-            name="MPKO Логистика",
+            name="Склад-А Логистика",
             username="",
             chat_id=0,
             chat_type="group"
@@ -78,14 +78,14 @@ class TestWatcherMatchingV081(unittest.TestCase):
         is_watched, target = self.config.is_message_watched(
             chat_id=-1001234567,
             username="",
-            text="Погрузка в Радоме согласована",
+            text="Погрузка в Берлине согласована",
             sender_name="Диспетчер",
-            chat_title="MPKO Логистика"
+            chat_title="Склад-А Логистика"
         )
 
         self.assertTrue(is_watched)
         self.assertIsNotNone(target)
-        self.assertEqual(target.get("name"), "MPKO Логистика")
+        self.assertEqual(target.get("name"), "Склад-А Логистика")
         self.assertEqual(target.get("chat_id"), -1001234567)
 
     def test_4_keyword_filtering(self):

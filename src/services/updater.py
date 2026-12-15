@@ -34,7 +34,7 @@ from src.i18n import t
 
 logger = logging.getLogger("TelegramMost.Updater")
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 
 DEFAULT_GITHUB_REPO = "valeryxxx5-lab/Telegram-Most-for-Windows"
 GITHUB_API_TEMPLATE = "https://api.github.com/repos/{repo}/releases/latest"
@@ -686,11 +686,73 @@ class AutoUpdateService:
                 return c.resolve()
         return candidates[0].resolve()
 
+    def _get_post_update_marker_path(self) -> Path:
+        if self.config_manager and getattr(self.config_manager, "base_dir", None):
+            return Path(self.config_manager.base_dir) / "update_pending.json"
+        return self.temp_update_dir / "update_pending.json"
+
+    def write_post_update_marker(self, target_version: str, notify_chat_id: Optional[int] = None) -> Path:
+        """Persists a marker before shutdown so the restarted app reports update success/rollback."""
+        marker_path = self._get_post_update_marker_path()
+        marker_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "from_version": str(self.current_version).lstrip("vV"),
+            "target_version": str(target_version).lstrip("vV"),
+            "ts": time.time(),
+            "chat_id": notify_chat_id,
+        }
+        tmp_path = marker_path.with_suffix(".json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, marker_path)
+        return marker_path
+
+    def consume_post_update_marker(self) -> Optional[Dict[str, Any]]:
+        """Reads and deletes the post-update marker on startup; returns status dict or None."""
+        marker_path = self._get_post_update_marker_path()
+        if not marker_path.exists():
+            return None
+        try:
+            data = json.loads(marker_path.read_text(encoding="utf-8"))
+        except Exception as err:
+            logger.debug(f"Could not parse post-update marker: {err}")
+            data = None
+        finally:
+            try:
+                marker_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if not isinstance(data, dict):
+            return None
+        ts = float(data.get("ts") or 0.0)
+        if ts and (time.time() - ts) > 86400.0:
+            return None
+        target_ver = str(data.get("target_version") or "").lstrip("vV")
+        from_ver = str(data.get("from_version") or "").lstrip("vV")
+        cur_ver = str(self.current_version).lstrip("vV")
+        if not target_ver:
+            return None
+        try:
+            updated_ok = not is_newer_version(cur_ver, target_ver)
+        except ValueError:
+            updated_ok = (cur_ver == target_ver)
+        return {
+            "status": "updated" if updated_ok else "rollback",
+            "from_version": from_ver,
+            "target_version": target_ver,
+            "current_version": cur_ver,
+            "chat_id": data.get("chat_id"),
+        }
+
     def launch_installer_and_shutdown(
         self,
         verified_zip_path: Path,
         vbs_script_path: Optional[Path] = None,
         target_pid: Optional[int] = None,
+        target_version: Optional[str] = None,
+        notify_chat_id: Optional[int] = None,
     ) -> List[str]:
         """
         Spawns wscript.exe tools/apply_update.vbs as a detached process and triggers graceful shutdown.
@@ -720,6 +782,16 @@ class AutoUpdateService:
             DETACHED_PROCESS = 0x00000008
             CREATE_NEW_PROCESS_GROUP = 0x00000200
             creationflags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+
+        resolved_target = target_version
+        if not resolved_target:
+            cached = self.get_cached_update()
+            resolved_target = cached.version if cached else None
+        if resolved_target:
+            try:
+                self.write_post_update_marker(resolved_target, notify_chat_id=notify_chat_id)
+            except Exception as mk_err:
+                logger.warning(f"Could not write post-update marker: {mk_err}")
 
         logger.info(f"Launching external update script: {' '.join(cmd)}")
         subprocess.Popen(

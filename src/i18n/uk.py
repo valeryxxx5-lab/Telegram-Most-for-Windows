@@ -67,6 +67,9 @@ STRINGS = {
     "gui.upd_status_latest": "✅ У вас встановлено актуальну версію",
     "gui.upd_status_inactive": "⚠️ Служба оновлення не активна",
     "gui.upd_status_error": "⚠️ Помилка: {error}",
+    "gui.upd_install_now": "⬇️ Встановити v{version}",
+    "gui.upd_downloading": "⏳ Завантаження v{version} ({pct}%)...",
+    "gui.upd_applying": "🔄 Встановлення v{version} і перезапуск...",
 
     # --- Settings GUI: Gateway Tab ---
     "gui.gw_header": "Локальний REST-шлюз та MCP Proxy",
@@ -253,6 +256,7 @@ STRINGS = {
     "cmd.watch": "👁️ Моніторинг особистих чатів",
     "cmd.chat": "🔀 Обрати діалог / змінити проєкт",
     "cmd.status": "📊 Діагностика та статус моста",
+    "cmd.update": "🔄 Перевірити оновлення програми",
     "cmd.lang": "🌐 Обрати мову інтерфейсу (RU/EN/DE/UK)",
     "cmd.start": "🚀 Головне меню і привітання",
 
@@ -534,6 +538,10 @@ STRINGS = {
     "updater.btn_later": "❌ Нагадати пізніше",
     "updater.checking_toast": "Перевіряю оновлення на GitHub...",
     "updater.up_to_date_msg": "✅ У вас встановлено актуальну версію (**v{version}**).",
+    "tray.upd_confirm_title": "Доступне оновлення Telegram Most",
+    "tray.upd_confirm_body": "Доступна нова версія Telegram Most v{version}.\n\nЗавантажити та встановити зараз?",
+    "updater.post_update_ok": "✅ Оновлення Telegram Most до v{version} успішно завершено! Міст знову в мережі.",
+    "updater.post_update_rollback": "⚠️ Оновлення до v{target} не застосувалося — система повернулася до v{current}.",
     "updater.not_init": "⚠️ Службу оновлення не ініціалізовано.",
     "updater.later_toast": "Нагадування про версію v{version} відкладено.",
     "updater.later_msg": "⏸ Оновлення до **v{version}** відкладено. Ви завжди можете запустити його через меню «Статус».",

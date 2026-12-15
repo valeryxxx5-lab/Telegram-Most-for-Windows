@@ -67,6 +67,9 @@ STRINGS = {
     "gui.upd_status_latest": "✅ Sie verwenden bereits die aktuelle Version",
     "gui.upd_status_inactive": "⚠️ Update-Dienst ist inaktiv",
     "gui.upd_status_error": "⚠️ Fehler: {error}",
+    "gui.upd_install_now": "⬇️ v{version} installieren",
+    "gui.upd_downloading": "⏳ Lade v{version} herunter ({pct}%)...",
+    "gui.upd_applying": "🔄 Installiere v{version} & starte neu...",
 
     # --- Settings GUI: Gateway Tab ---
     "gui.gw_header": "Lokales REST-Gateway & MCP Proxy",
@@ -250,6 +253,7 @@ STRINGS = {
     "cmd.watch": "👁️ Überwachung persönlicher Chats",
     "cmd.chat": "🔀 Dialog / Projekt wechseln",
     "cmd.status": "📊 Diagnose & Bridge-Status",
+    "cmd.update": "🔄 Nach Programm-Updates suchen",
     "cmd.lang": "🌐 Sprache wählen (RU/EN/DE/UK)",
     "cmd.start": "🚀 Hauptmenü & Begrüßung",
 
@@ -531,6 +535,10 @@ STRINGS = {
     "updater.btn_later": "❌ Später erinnern",
     "updater.checking_toast": "Suche auf GitHub nach Updates...",
     "updater.up_to_date_msg": "✅ Sie nutzen bereits die aktuelle Version (**v{version}**).",
+    "tray.upd_confirm_title": "Telegram Most Update verfügbar",
+    "tray.upd_confirm_body": "Eine neue Version von Telegram Most (v{version}) ist verfügbar.\n\nJetzt herunterladen und installieren?",
+    "updater.post_update_ok": "✅ Das Update von Telegram Most auf v{version} wurde erfolgreich abgeschlossen! Die Bridge ist wieder online.",
+    "updater.post_update_rollback": "⚠️ Das Update auf v{target} konnte nicht angewendet werden — zurückgesetzt auf v{current}.",
     "updater.not_init": "⚠️ Update-Dienst nicht initialisiert.",
     "updater.later_toast": "Erinnerung für v{version} verschoben.",
     "updater.later_msg": "⏸ Update auf **v{version}** verschoben. Jederzeit über «Status» startbar.",

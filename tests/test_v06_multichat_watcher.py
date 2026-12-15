@@ -31,12 +31,12 @@ class TestV06MultiChatWatcher(unittest.TestCase):
                 "is_active": True
             },
             {
-                "id": "target_mpko",
+                "id": "target_warehouse",
                 "name": "Global Logistics",
                 "username": "",
                 "chat_id": -100123456789,
                 "chat_type": "group",
-                "keywords": ["logistics", "мпко", "погрузка"],
+                "keywords": ["logistics", "warehouse", "погрузка"],
                 "is_active": True
             },
             {
@@ -113,7 +113,7 @@ class TestV06MultiChatWatcher(unittest.TestCase):
         watched, target = self.config_manager.is_message_watched(
             chat_id=-100123456789,
             username="",
-            text="Срочно нужна погрузка на Радом"
+            text="Срочно нужна погрузка на Берлин"
         )
         self.assertTrue(watched)
         self.assertEqual(target["name"], "Global Logistics Тест")

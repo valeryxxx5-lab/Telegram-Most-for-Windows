@@ -1,11 +1,11 @@
-# 🌉 Telegram Most for Windows (v1.4.1)
+# 🌉 Telegram Most for Windows (v1.4.2)
 
 [English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md)
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-313%20passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-316%20passed-brightgreen.svg)
 ![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
@@ -51,7 +51,7 @@
 
 ---
 
-## 🚀 Hauptfunktionen (v1.4.1)
+## 🚀 Hauptfunktionen (v1.4.2)
 
 ### 🌐 0. Vollständige Mehrsprachigkeit (RU / EN / DE / UK)
 * **4 Sprachen ab Werk:** Vollständige Lokalisierung für **🇷🇺 Russisch (`ru`)**, **🇬🇧 Englisch (`en`)**, **🇩🇪 Deutsch (`de`)** und **🇺🇦 Ukrainisch (`uk`)**.
@@ -95,12 +95,12 @@
 ## 📦 Schnellstart
 
 ### Option 1: Standard-Windows-Installationsprogramm (empfohlen)
-1. Laden Sie **`Telegram_Most_v1.4.1_Setup.exe`** von der Seite [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter.
+1. Laden Sie **`Telegram_Most_v1.4.2_Setup.exe`** von der Seite [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter.
 2. Starten Sie den Assistenten: Wählen Sie die Einrichtungssprache (`RU / EN / DE / UK`), den Installationsmodus (**Nur für aktuellen Benutzer** ohne Admin-Rechte oder **Für alle Benutzer**), den Zielordner, Verknüpfungen sowie die Autostart-Option (standardmäßig wird der verzögerte Start 5 Minuten nach der Anmeldung empfohlen).
 3. Im Assistenten selbst sind eine Vorbereitungscheckliste vor der Installation sowie Tipps für den ersten Start integriert.
 
 ### Option 2: Portable ZIP-Version (ohne Installation)
-1. Laden Sie **`Telegram_Most_v1.4.1_Portable_Release.zip`** von [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter *(dasselbe Archiv nutzt auch der integrierte Auto-Updater)*.
+1. Laden Sie **`Telegram_Most_v1.4.2_Portable_Release.zip`** von [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter *(dasselbe Archiv nutzt auch der integrierte Auto-Updater)*.
 2. Entpacken Sie das Archiv in einen beliebigen Ordner (z. B. `D:\Programs\TelegramMost`).
 3. Starten Sie **`start_now.vbs`** (oder `TelegramMost.exe --minimized`), um die Anwendung lautlos im System-Tray zu öffnen.
 4. *(Optional)* Für einen verzögerten Start nach der Windows-Anmeldung legen Sie eine Verknüpfung zu **`delayed_autostart.vbs`** im Autostart-Ordner (`Win + R` → `shell:startup`) ab.
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *(Falls auf dem System ein lokaler HTTP-Proxy aktiv ist, setzen Sie `NO_PROXY=127.0.0.1,localhost` für lokale Loopback-Tests.)*
 
-Aktuelles Testergebnis für **v1.4.1**: **`313 passed, 2 skipped`** (0 Fehler).
+Aktuelles Testergebnis für **v1.4.2**: **`316 passed, 2 skipped`** (0 Fehler).
 
 ---
 

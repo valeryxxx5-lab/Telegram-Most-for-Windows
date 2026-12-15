@@ -77,11 +77,11 @@ class TestV122AutoResolveTargets:
             },
             {
                 "chat_id": 103,
-                "title": "Логистика Склад МПКО",
+                "title": "Логистика Склад-А",
                 "first_name": "",
                 "last_name": "",
-                "full_name": "Логистика Склад МПКО",
-                "username": "mpko_logistics",
+                "full_name": "Логистика Склад-А",
+                "username": "depot_logistics",
                 "chat_type": "group",
             },
         ]
@@ -102,7 +102,7 @@ class TestV122AutoResolveTargets:
         assert res3[0]["chat_id"] == 102
 
         # Tier 3: substring
-        res4 = watcher._match_dialogs_from_snapshot("МПКО", snapshot)
+        res4 = watcher._match_dialogs_from_snapshot("Склад-А", snapshot)
         assert len(res4) == 1
         assert res4[0]["chat_id"] == 103
 

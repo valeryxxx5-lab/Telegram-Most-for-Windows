@@ -286,6 +286,7 @@ class TelegramBridgeCore:
             {"command": "watch", "description": t("cmd.watch")},
             {"command": "chat", "description": t("cmd.chat")},
             {"command": "status", "description": t("cmd.status")},
+            {"command": "update", "description": t("cmd.update")},
             {"command": "lang", "description": t("cmd.lang")},
             {"command": "start", "description": t("cmd.start")},
         ]
@@ -1752,7 +1753,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             welcome = t(
                 "tg.welcome",
-                version="1.4.1",
+                version="1.4.2",
                 bridge_name=self.bridge_name,
                 user_id=user_id,
                 status=self.status.value,
@@ -1769,7 +1770,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             st = t(
                 "tg.status_text",
-                version="1.4.1",
+                version="1.4.2",
                 bridge_name=self.bridge_name,
                 status=self.status.value,
                 session_id=job_conversation_id or t("tg.session_unset"),
@@ -1785,6 +1786,23 @@ class TelegramBridgeCore:
                 ]
             }
             await self.send_telegram_message(chat_id, st, reply_markup=upd_kb)
+            self._thinking_chats.pop(chat_id, None)
+            return
+
+        elif stripped_text == "/update":
+            updater = getattr(self.app, "updater", None) if hasattr(self, "app") and self.app else None
+            if updater:
+                try:
+                    info = await updater.check_for_updates_async(manual=True)
+                    if info:
+                        text_upd, markup_upd = updater.format_telegram_notification(info)
+                        await self.send_telegram_message(chat_id, text_upd, reply_markup=markup_upd)
+                    else:
+                        await self.send_telegram_message(chat_id, t("updater.up_to_date_msg", version=updater.current_version))
+                except Exception as upd_err:
+                    await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err))
+            else:
+                await self.send_telegram_message(chat_id, t("updater.not_init"))
             self._thinking_chats.pop(chat_id, None)
             return
 
@@ -1824,7 +1842,7 @@ class TelegramBridgeCore:
             self._thinking_chats.pop(chat_id, None)
             return
 
-        # Direct addition of media folder from chat text (e.g. "L:\Фильмы" or "/add_media L:\Фильмы")
+        # Direct addition of media folder from chat text (e.g. "D:\Movies" or "/add_media D:\Movies")
         clean_text = text.strip().strip('"').strip("'")
         if (clean_text.startswith("/add_media ") or (len(clean_text) >= 3 and clean_text[1:3] == ":\\" and os.path.isdir(clean_text))):
             target_dir = clean_text[11:].strip() if clean_text.startswith("/add_media ") else clean_text
@@ -2694,7 +2712,11 @@ class TelegramBridgeCore:
                         chat_id,
                         t("updater.ready_applying", version=info.version)
                     )
-                    updater.launch_installer_and_shutdown(zip_path)
+                    updater.launch_installer_and_shutdown(
+                        zip_path,
+                        target_version=info.version,
+                        notify_chat_id=chat_id,
+                    )
                 except Exception as upd_err:
                     await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err))
                 return

@@ -89,6 +89,19 @@ class SettingsWindow:
                     elif cmd == 'update_status_label':
                         if hasattr(self, 'lbl_update_status') and self.lbl_update_status:
                             self.lbl_update_status.configure(text=str(data))
+                    elif cmd == 'update_available_info':
+                        self._available_update_info = data
+                        if hasattr(self, 'btn_install_upd') and self.btn_install_upd:
+                            if data:
+                                self.btn_install_upd.configure(
+                                    text=t("gui.upd_install_now", version=data.version),
+                                    state="normal",
+                                )
+                                if not self.btn_install_upd.winfo_ismapped():
+                                    self.btn_install_upd.pack(side="left", padx=(8, 0))
+                            else:
+                                if self.btn_install_upd.winfo_ismapped():
+                                    self.btn_install_upd.pack_forget()
                     elif cmd == 'language_changed':
                         if self.root and data != self._ui_rendered_lang:
                             self._rebuild_ui_for_language()
@@ -135,7 +148,7 @@ class SettingsWindow:
         from tkinter import ttk
 
         self._ui_rendered_lang = get_language()
-        self.root.title(t("gui.window_title", version="1.4.1"))
+        self.root.title(t("gui.window_title", version="1.4.2"))
 
         # Bottom Action Bar - Packed FIRST with side="bottom" so it is NEVER clipped!
         bottom_bar = ttk.Frame(self.root)
@@ -442,8 +455,28 @@ class SettingsWindow:
         btn_row.pack(fill="x")
         self.btn_check_upd = ttk.Button(btn_row, text=t("gui.upd_check_now"), command=self._on_manual_check_update)
         self.btn_check_upd.pack(side="left")
-        self.lbl_update_status = ttk.Label(btn_row, text=t("gui.upd_status_idle"), style="Hint.TLabel")
-        self.lbl_update_status.pack(side="left", padx=(10, 0))
+
+        cached_upd = (
+            self.app.updater.get_cached_update()
+            if getattr(self, "app", None) and getattr(self.app, "updater", None)
+            else None
+        )
+        self._available_update_info = cached_upd
+        self.btn_install_upd = ttk.Button(
+            btn_row,
+            text=t("gui.upd_install_now", version=cached_upd.version) if cached_upd else "",
+            style="Accent.TButton",
+            command=self._on_install_update_clicked,
+        )
+        if cached_upd:
+            self.btn_install_upd.pack(side="left", padx=(8, 0))
+
+        self.lbl_update_status = ttk.Label(
+            upd_frame,
+            text=t("gui.upd_status_found", version=cached_upd.version) if cached_upd else t("gui.upd_status_idle"),
+            style="Hint.TLabel",
+        )
+        self.lbl_update_status.pack(anchor="w", pady=(4, 0))
 
     def _on_toggle_auto_update(self) -> None:
         val = self.var_auto_update.get() if hasattr(self, 'var_auto_update') else True
@@ -454,16 +487,58 @@ class SettingsWindow:
         if hasattr(self, 'lbl_update_status') and self.lbl_update_status:
             self.lbl_update_status.configure(text=t("gui.upd_status_checking"))
         def _bg():
+            found_info = None
             try:
                 if getattr(self, "app", None) and getattr(self.app, "updater", None):
                     info = self.app.updater.check_for_updates_sync(manual=True)
+                    found_info = info
                     txt = t("gui.upd_status_found", version=info.version) if info else t("gui.upd_status_latest")
                 else:
                     txt = t("gui.upd_status_inactive")
             except Exception as ex:
                 txt = t("gui.upd_status_error", error=ex)
             self.gui_queue.put(('update_status_label', txt))
+            self.gui_queue.put(('update_available_info', found_info))
         threading.Thread(target=_bg, daemon=True).start()
+
+    def _on_install_update_clicked(self) -> None:
+        from tkinter import messagebox
+        info = getattr(self, "_available_update_info", None)
+        updater = getattr(self.app, "updater", None) if getattr(self, "app", None) else None
+        if not info or not updater:
+            return
+
+        if hasattr(self, 'btn_install_upd') and self.btn_install_upd:
+            self.btn_install_upd.configure(state="disabled")
+        if hasattr(self, 'btn_check_upd') and self.btn_check_upd:
+            self.btn_check_upd.configure(state="disabled")
+        self.gui_queue.put(('update_status_label', t("gui.upd_downloading", version=info.version, pct=0)))
+
+        def _install_worker():
+            try:
+                def _on_prog(downloaded: int, total: int):
+                    pct = int((downloaded * 100) / total) if total > 0 else 0
+                    self.gui_queue.put((
+                        'update_status_label',
+                        t("gui.upd_downloading", version=info.version, pct=min(100, max(0, pct))),
+                    ))
+
+                zip_path = updater.download_and_verify_sync(info, progress_callback=_on_prog)
+                self.gui_queue.put(('update_status_label', t("gui.upd_applying", version=info.version)))
+                updater.launch_installer_and_shutdown(zip_path, target_version=info.version)
+            except Exception as ex:
+                err_txt = t("gui.upd_status_error", error=ex)
+                self.gui_queue.put(('update_status_label', err_txt))
+                if self.root and self.root.winfo_exists():
+                    def _restore(msg=str(ex)):
+                        if hasattr(self, 'btn_check_upd') and self.btn_check_upd:
+                            self.btn_check_upd.configure(state="normal")
+                        if hasattr(self, 'btn_install_upd') and self.btn_install_upd:
+                            self.btn_install_upd.configure(state="normal")
+                        messagebox.showerror(t("gui.err_title"), msg)
+                    self.root.after(0, _restore)
+
+        threading.Thread(target=_install_worker, daemon=True, name="GuiUpdateInstaller").start()
 
     def _build_gateway_tab(self, parent) -> None:
         import tkinter as tk

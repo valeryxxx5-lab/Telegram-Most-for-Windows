@@ -424,7 +424,7 @@ class TelegramMostApplication:
 
         """Main lifecycle runner."""
 
-        logger.info("=== Starting Telegram Most for Windows v1.4.1 ===")
+        logger.info("=== Starting Telegram Most for Windows v1.4.2 ===")
 
 
 
@@ -523,6 +523,7 @@ class TelegramMostApplication:
                 app=self
             )
             self.updater.start_background_checker()
+            self._start_post_update_notifier()
         except Exception as upd_err:
             logger.warning(f"Failed to start AutoUpdateService: {upd_err}")
 
@@ -1178,19 +1179,113 @@ class TelegramMostApplication:
                 primary_bridge.loop,
             )
 
+    def _start_post_update_notifier(self) -> None:
+        """Consumes post-update marker on startup and sends tray + Telegram confirmation."""
+        if not self.updater:
+            return
+        try:
+            marker = self.updater.consume_post_update_marker()
+        except Exception as err:
+            logger.debug(f"Post-update marker check failed: {err}")
+            return
+        if not marker:
+            return
+
+        def _worker():
+            status = marker.get("status")
+            if status == "updated":
+                msg_text = t("updater.post_update_ok", version=marker.get("current_version", ""))
+            else:
+                msg_text = t(
+                    "updater.post_update_rollback",
+                    target=marker.get("target_version", ""),
+                    current=marker.get("current_version", ""),
+                )
+
+            if self.tray:
+                self.tray.notify_threadsafe("Telegram Most", msg_text)
+
+            target_chat = marker.get("chat_id") or getattr(self.config_manager, "allowed_user_id", None)
+            if not target_chat:
+                return
+
+            deadline = time.time() + 25.0
+            chosen_bridge = None
+            while time.time() < deadline and not self._shutdown_event.is_set():
+                bridges_list = list(self.bridges.values())
+                for br in bridges_list:
+                    st_val = getattr(getattr(br, "status", None), "value", "")
+                    if br and br.loop and st_val == "ACTIVE":
+                        chosen_bridge = br
+                        break
+                if chosen_bridge:
+                    break
+                time.sleep(0.5)
+
+            if not chosen_bridge:
+                for br in list(self.bridges.values()):
+                    if br and br.loop:
+                        chosen_bridge = br
+                        break
+
+            if chosen_bridge and chosen_bridge.loop:
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(
+                        chosen_bridge.send_telegram_message(target_chat, msg_text),
+                        chosen_bridge.loop,
+                    )
+                    fut.result(timeout=15.0)
+                except Exception as send_err:
+                    logger.warning(f"Failed to send post-update Telegram notification: {send_err}")
+
+        threading.Thread(target=_worker, daemon=True, name="PostUpdateNotifier").start()
+
+    @staticmethod
+    def _prompt_install_update_native(info) -> bool:
+        """Shows a native Windows Yes/No confirmation box when a tray update check finds a release."""
+        if sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+            MB_YESNO = 0x00000004
+            MB_ICONQUESTION = 0x00000020
+            MB_TOPMOST = 0x00040000
+            IDYES = 6
+            res = ctypes.windll.user32.MessageBoxW(
+                0,
+                t("tray.upd_confirm_body", version=info.version),
+                t("tray.upd_confirm_title"),
+                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST,
+            )
+            return res == IDYES
+        except Exception as err:
+            logger.debug(f"Native update prompt failed: {err}")
+            return False
+
     def _on_manual_check_updates(self) -> None:
-        """Triggered from tray or settings to run manual update check (M-04)."""
+        """Triggered from tray or settings to run manual update check (M-04 + PC-native install prompt)."""
         if not self.updater:
             return
         try:
             info = self.updater.check_for_updates_sync(manual=True)
             if info:
                 self._on_update_available(info)
+                if self._prompt_install_update_native(info):
+                    if self.tray:
+                        self.tray.notify_threadsafe(
+                            "Telegram Most",
+                            t("gui.upd_downloading", version=info.version, pct=0),
+                        )
+                    zip_path = self.updater.download_and_verify_sync(info)
+                    self.updater.launch_installer_and_shutdown(
+                        zip_path,
+                        target_version=info.version,
+                    )
             else:
                 if self.tray:
                     self.tray.notify_threadsafe(
                         "Telegram Most",
-                        t("tray.up_to_date_body", version=getattr(self.updater, 'current_version', '1.4.1'))
+                        t("tray.up_to_date_body", version=getattr(self.updater, 'current_version', '1.4.2'))
                     )
         except Exception as err:
             logger.warning(f"Manual update check failed: {err}")
