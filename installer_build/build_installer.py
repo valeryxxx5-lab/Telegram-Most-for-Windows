@@ -22,7 +22,7 @@ def _read_app_version(project_root: Path) -> str:
         m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
         if m:
             return m.group(1).strip()
-    return "1.4.4"
+    return "1.4.5"
 
 
 def _find_iscc() -> Optional[Path]:

@@ -7,6 +7,7 @@ using pure ctypes Win32 API:
      to extract the active track title and player source in < 2 ms without external C-extensions.
 """
 
+import os
 import sys
 import re
 import time
@@ -14,6 +15,7 @@ import asyncio
 import concurrent.futures
 import ctypes
 import logging
+import subprocess
 from typing import Optional, Dict, Any, List, Tuple
 
 from src.i18n import t
@@ -752,14 +754,129 @@ class SystemMediaController:
                 except Exception:
                     pass
 
+    def _get_window_title(self, hwnd: int) -> str:
+        """Returns current Win32 window title for hwnd."""
+        user32 = self._get_user32()
+        if sys.platform != "win32" or user32 is None or not hwnd:
+            return ""
+        try:
+            tbuf = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, tbuf, 512)
+            return tbuf.value.strip()
+        except Exception:
+            return ""
+
+    def _get_active_smtc_track_hint(self) -> Tuple[Optional[str], str]:
+        """Returns (preferred_browser_source, pure_video_title_hint) from selected SMTC session."""
+        pref_source = self._format_smtc_source_name(self._selected_app_id) if self._selected_app_id else None
+        title_hint = ""
+        try:
+            sessions = self.list_media_sessions()
+        except Exception:
+            sessions = []
+        if sessions:
+            selected = next((s for s in sessions if s.get("is_selected")), sessions[0])
+            if not pref_source:
+                pref_source = selected.get("source")
+            raw_track = str(selected.get("track") or "").strip()
+            artist = str(selected.get("artist") or "").strip()
+            if artist and raw_track.startswith(f"{artist} — "):
+                title_hint = raw_track[len(artist) + 3:].strip()
+            else:
+                title_hint = raw_track
+            if title_hint.lower() == str(selected.get("source") or "").lower():
+                title_hint = ""
+        return pref_source, title_hint
+
+    def _activate_youtube_tab_uia(self, hwnd: int, title_hint: str = "") -> str:
+        """
+        Switches a browser window's active tab to the YouTube tab via Windows UI Automation
+        (`SelectionItemPattern.Select()`). Passes hint via environment variable (no script interpolation).
+        Returns 'SELECTED', 'ALREADY_SELECTED', 'NOT_FOUND', or 'SKIPPED'.
+        """
+        if sys.platform != "win32" or not hwnd or self._is_win32_mocked():
+            return "SKIPPED"
+
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        ps_exe = os.path.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        if not os.path.isfile(ps_exe):
+            ps_exe = "powershell.exe"
+
+        ps_script = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+$hwndVal = [int64]$env:TGMOST_HWND
+$win = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$hwndVal)
+if ($null -eq $win) { Write-Output 'NOT_FOUND'; exit 0 }
+$cond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::TabItem
+)
+$tabs = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+$hint = [string]$env:TGMOST_TAB_HINT
+if ($hint.Length -gt 28) { $hint = $hint.Substring(0, 28) }
+$hintLow = $hint.Trim().ToLowerInvariant()
+$targetTab = $null
+if ($hintLow.Length -ge 3) {
+    foreach ($tab in $tabs) {
+        $n = [string]$tab.Current.Name
+        if ($n.ToLowerInvariant().Contains($hintLow)) { $targetTab = $tab; break }
+    }
+}
+if ($null -eq $targetTab) {
+    foreach ($tab in $tabs) {
+        $n = [string]$tab.Current.Name
+        if ($n.ToLowerInvariant().Contains('youtube')) { $targetTab = $tab; break }
+    }
+}
+if ($null -eq $targetTab) { Write-Output 'NOT_FOUND'; exit 0 }
+$selPat = $null
+if ($targetTab.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selPat)) {
+    if ($selPat.Current.IsSelected) { Write-Output 'ALREADY_SELECTED'; exit 0 }
+    $selPat.Select()
+    Write-Output 'SELECTED'
+    exit 0
+}
+$invPat = $null
+if ($targetTab.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invPat)) {
+    $invPat.Invoke()
+    Write-Output 'SELECTED'
+    exit 0
+}
+Write-Output 'NOT_FOUND'
+""".strip()
+
+        env = os.environ.copy()
+        env["TGMOST_HWND"] = str(int(hwnd))
+        env["TGMOST_TAB_HINT"] = str(title_hint or "")[:120]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+        try:
+            res = subprocess.run(
+                [ps_exe, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=3.5,
+                creationflags=flags,
+                check=False,
+            )
+            out = (res.stdout or "").strip().splitlines()
+            state = out[-1].strip() if out else "NOT_FOUND"
+            if state in ("SELECTED", "ALREADY_SELECTED", "NOT_FOUND"):
+                return state
+        except Exception as err:
+            logger.debug(f"UIA YouTube tab switch skipped for hwnd={hwnd}: {err}")
+        return "NOT_FOUND"
+
     def _send_browser_key(self, vk_code: int, scan_code: int, action: str, toast_key: str) -> Dict[str, Any]:
-        """Focuses YouTube/browser window and sends F (fullscreen) or Esc (exit fullscreen)."""
+        """Focuses YouTube/browser window (switching background YouTube tab if needed) and sends F / Esc."""
         user32 = self._get_user32()
         if sys.platform != "win32" or user32 is None:
             return {"success": False, "message": t("remote.err_win_only")}
 
         self._attach_default_desktop()
-        pref_source = self._format_smtc_source_name(self._selected_app_id) if self._selected_app_id else None
+        pref_source, title_hint = self._get_active_smtc_track_hint()
         hwnd = self._find_browser_window_hwnd(preferred_source=pref_source)
         if not hwnd:
             return {"success": False, "message": t("remote.sys_err_no_browser")}
@@ -767,7 +884,21 @@ class SystemMediaController:
         try:
             self._focus_window(hwnd)
             if not self._is_win32_mocked():
-                time.sleep(0.08)
+                switched_tab = False
+                if action == "fullscreen":
+                    cur_title_low = self._get_window_title(hwnd).lower()
+                    short_hint = title_hint[:28].strip().lower() if title_hint else ""
+                    already_on_tab = ("youtube" in cur_title_low) and (not short_hint or short_hint in cur_title_low)
+                    if not already_on_tab:
+                        tab_state = self._activate_youtube_tab_uia(hwnd, title_hint=title_hint)
+                        if tab_state == "SELECTED":
+                            switched_tab = True
+                if switched_tab:
+                    time.sleep(0.30)
+                    self._focus_window(hwnd)
+                else:
+                    time.sleep(0.08)
+
             user32.keybd_event(vk_code, scan_code, 0, 0)
             user32.keybd_event(vk_code, scan_code, KEYEVENTF_KEYUP, 0)
             return {

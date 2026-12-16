@@ -195,6 +195,62 @@ class TestSmtcMultiPlayerSwitching(unittest.TestCase):
             self.assertFalse(res["success"])
             mock_windll.user32.keybd_event.assert_not_called()
 
+    def test_v145_background_youtube_tab_activates_before_fullscreen(self):
+        """v1.4.5: When browser is on another tab, fullscreen activates the YouTube tab via UIA first."""
+        ctrl = SystemMediaController()
+        mock_user32 = MagicMock()
+        mock_user32.IsIconic.return_value = False
+        mock_user32.GetForegroundWindow.return_value = 111
+        with patch("sys.platform", "win32"), \
+             patch.object(ctrl, "_is_win32_mocked", return_value=False), \
+             patch.object(ctrl, "_get_user32", return_value=mock_user32), \
+             patch.object(ctrl, "_get_active_smtc_track_hint", return_value=("Edge", "Modern Warfare 4 Review")), \
+             patch.object(ctrl, "_find_browser_window_hwnd", return_value=888), \
+             patch.object(ctrl, "_focus_window") as mock_focus, \
+             patch.object(ctrl, "_get_window_title", return_value="Google Search — Microsoft Edge"), \
+             patch.object(ctrl, "_activate_youtube_tab_uia", return_value="SELECTED") as mock_uia, \
+             patch("src.services.system_media_controller.time.sleep") as mock_sleep:
+            res = ctrl.execute_action("fullscreen")
+            self.assertTrue(res["success"])
+            mock_uia.assert_called_once_with(888, title_hint="Modern Warfare 4 Review")
+            self.assertEqual(mock_focus.call_count, 2)
+            mock_sleep.assert_called_with(0.30)
+            mock_user32.keybd_event.assert_any_call(VK_F, SCAN_F, 0, 0)
+
+    def test_v145_fast_path_skips_uia_when_already_on_youtube_tab(self):
+        """v1.4.5: Fast path skips UIA PowerShell call if active tab title already matches YouTube video."""
+        ctrl = SystemMediaController()
+        mock_user32 = MagicMock()
+        with patch("sys.platform", "win32"), \
+             patch.object(ctrl, "_is_win32_mocked", return_value=False), \
+             patch.object(ctrl, "_get_user32", return_value=mock_user32), \
+             patch.object(ctrl, "_get_active_smtc_track_hint", return_value=("Edge", "Modern Warfare 4 Review")), \
+             patch.object(ctrl, "_find_browser_window_hwnd", return_value=888), \
+             patch.object(ctrl, "_focus_window"), \
+             patch.object(ctrl, "_get_window_title", return_value="(1) Modern Warfare 4 Review - YouTube — Microsoft Edge"), \
+             patch.object(ctrl, "_activate_youtube_tab_uia") as mock_uia, \
+             patch("src.services.system_media_controller.time.sleep") as mock_sleep:
+            res = ctrl.execute_action("fullscreen")
+            self.assertTrue(res["success"])
+            mock_uia.assert_not_called()
+            mock_sleep.assert_called_with(0.08)
+
+    def test_v145_activate_youtube_tab_uia_env_passing(self):
+        """v1.4.5: _activate_youtube_tab_uia passes title hint safely via TGMOST_TAB_HINT env var."""
+        ctrl = SystemMediaController()
+        unsafe_hint = "Video'; Start-Process calc; #'"
+        fake_proc = SimpleNamespace(stdout="SELECTED\n")
+        with patch("sys.platform", "win32"), \
+             patch.object(ctrl, "_is_win32_mocked", return_value=False), \
+             patch("src.services.system_media_controller.subprocess.run", return_value=fake_proc) as mock_run:
+            state = ctrl._activate_youtube_tab_uia(54321, title_hint=unsafe_hint)
+            self.assertEqual(state, "SELECTED")
+            cmd_args = mock_run.call_args.args[0]
+            passed_env = mock_run.call_args.kwargs["env"]
+            self.assertEqual(passed_env["TGMOST_HWND"], "54321")
+            self.assertEqual(passed_env["TGMOST_TAB_HINT"], unsafe_hint)
+            self.assertNotIn("Start-Process calc", cmd_args[-1])
+
 
 class TestTelegramMusicSwitcherCallbacks(unittest.IsolatedAsyncioTestCase):
     """Integration tests for player switcher buttons & `sysmed:sel:*` callbacks in TelegramBridgeCore."""

@@ -326,7 +326,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/status"))
         de_status = self.bridge.send_telegram_message.call_args.args[1]
-        self.assertIn("Telegram Most Diagnose v1.4.4", de_status)
+        self.assertIn("Telegram Most Diagnose v1.4.5", de_status)
 
         # 6. Switch to Ukrainian via callback, check /start & dialog reply button routing
         await self.bridge.process_update(self._cb_update("lang:uk"))
