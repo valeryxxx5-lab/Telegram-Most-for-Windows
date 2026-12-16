@@ -17,7 +17,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.bridge_core import TelegramBridgeCore
 from src.config_manager import ConfigManager
-from src.services.system_media_controller import SystemMediaController, VK_VOLUME_UP
+from src.services.system_media_controller import (
+    SystemMediaController,
+    VK_ESCAPE,
+    VK_F,
+    VK_VOLUME_UP,
+    SCAN_ESCAPE,
+    SCAN_F,
+    KEYEVENTF_KEYUP,
+    SW_RESTORE,
+)
 
 
 class _FakeSmtcSession:
@@ -144,6 +153,48 @@ class TestSmtcMultiPlayerSwitching(unittest.TestCase):
             self.assertNotIn("via", res)
             self.assertEqual(mock_windll.user32.keybd_event.call_count, 2)
 
+    def test_youtube_fullscreen_and_exit_fullscreen_hotkeys(self):
+        """v1.4.4: fullscreen/exit_fullscreen focus YouTube browser window and send F / Esc."""
+        ctrl = SystemMediaController()
+        ctrl._selected_app_id = "MSEdge"
+        mock_windll = MagicMock()
+        mock_windll.user32.IsIconic.return_value = True
+        mock_windll.user32.GetForegroundWindow.return_value = 999
+        mock_windll.user32.GetWindowThreadProcessId.return_value = 100
+        mock_windll.kernel32.GetCurrentThreadId.return_value = 200
+
+        with patch("sys.platform", "win32"), \
+             patch.object(ctypes, "windll", mock_windll, create=True), \
+             patch.object(ctrl, "_find_browser_window_hwnd", return_value=777) as mock_find:
+            res_fs = ctrl.execute_action("fullscreen")
+            self.assertTrue(res_fs["success"])
+            self.assertEqual(res_fs["hwnd"], 777)
+            self.assertEqual(res_fs["vk_code"], VK_F)
+            mock_find.assert_called_with(preferred_source="Edge")
+            mock_windll.user32.ShowWindow.assert_called_with(777, SW_RESTORE)
+            mock_windll.user32.SetForegroundWindow.assert_called_with(777)
+            calls_fs = mock_windll.user32.keybd_event.call_args_list
+            self.assertEqual(calls_fs[0][0], (VK_F, SCAN_F, 0, 0))
+            self.assertEqual(calls_fs[1][0], (VK_F, SCAN_F, KEYEVENTF_KEYUP, 0))
+
+            mock_windll.user32.keybd_event.reset_mock()
+            res_esc = ctrl.execute_action("exit_fullscreen")
+            self.assertTrue(res_esc["success"])
+            self.assertEqual(res_esc["vk_code"], VK_ESCAPE)
+            calls_esc = mock_windll.user32.keybd_event.call_args_list
+            self.assertEqual(calls_esc[0][0], (VK_ESCAPE, SCAN_ESCAPE, 0, 0))
+            self.assertEqual(calls_esc[1][0], (VK_ESCAPE, SCAN_ESCAPE, KEYEVENTF_KEYUP, 0))
+
+    def test_youtube_fullscreen_no_browser_window_returns_error(self):
+        ctrl = SystemMediaController()
+        mock_windll = MagicMock()
+        with patch("sys.platform", "win32"), \
+             patch.object(ctypes, "windll", mock_windll, create=True), \
+             patch.object(ctrl, "_find_browser_window_hwnd", return_value=None):
+            res = ctrl.execute_action("fullscreen")
+            self.assertFalse(res["success"])
+            mock_windll.user32.keybd_event.assert_not_called()
+
 
 class TestTelegramMusicSwitcherCallbacks(unittest.IsolatedAsyncioTestCase):
     """Integration tests for player switcher buttons & `sysmed:sel:*` callbacks in TelegramBridgeCore."""
@@ -218,6 +269,9 @@ class TestTelegramMusicSwitcherCallbacks(unittest.IsolatedAsyncioTestCase):
             markup = bridge.get_music_remote_markup()
             # Row 0 stays playback controls for backwards compatibility
             self.assertEqual(markup["inline_keyboard"][0][1]["callback_data"], "sysmed:play_pause")
+            # Yandex Music selected -> no browser fullscreen buttons yet
+            cbs_initial = [b["callback_data"] for r in markup["inline_keyboard"] for b in r]
+            self.assertNotIn("sysmed:fullscreen", cbs_initial)
             # Switcher buttons present on row 2
             switcher_row = markup["inline_keyboard"][2]
             self.assertEqual(switcher_row[0]["callback_data"], "sysmed:sel:0")
@@ -236,6 +290,12 @@ class TestTelegramMusicSwitcherCallbacks(unittest.IsolatedAsyncioTestCase):
             bridge.edit_telegram_message.assert_awaited_once()
             self.assertIn("Edge", bridge.edit_telegram_message.call_args.args[2])
             bridge.answer_callback_query.assert_awaited_once_with("cb_sel_edge", "🎛️ Активный плеер: Edge")
+
+            # After switching to Edge -> fullscreen & exit_fullscreen buttons appear
+            markup_edge = bridge.get_music_remote_markup()
+            cbs_edge = [b["callback_data"] for r in markup_edge["inline_keyboard"] for b in r]
+            self.assertIn("sysmed:fullscreen", cbs_edge)
+            self.assertIn("sysmed:exit_fullscreen", cbs_edge)
 
             # Unauthorized switch blocked fail-closed
             bridge.system_media.select_session.reset_mock()

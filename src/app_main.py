@@ -424,7 +424,7 @@ class TelegramMostApplication:
 
         """Main lifecycle runner."""
 
-        logger.info("=== Starting Telegram Most for Windows v1.4.3 ===")
+        logger.info("=== Starting Telegram Most for Windows v1.4.4 ===")
 
 
 
@@ -1285,7 +1285,7 @@ class TelegramMostApplication:
                 if self.tray:
                     self.tray.notify_threadsafe(
                         "Telegram Most",
-                        t("tray.up_to_date_body", version=getattr(self.updater, 'current_version', '1.4.3'))
+                        t("tray.up_to_date_body", version=getattr(self.updater, 'current_version', '1.4.4'))
                     )
         except Exception as err:
             logger.warning(f"Manual update check failed: {err}")

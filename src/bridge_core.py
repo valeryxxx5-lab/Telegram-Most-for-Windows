@@ -1037,6 +1037,23 @@ class TelegramBridgeCore:
             sessions = self.system_media.list_media_sessions()
         except Exception:
             sessions = []
+
+        browser_sources = {"edge", "chrome", "vivaldi", "brave", "opera", "firefox", "youtube", "youtube music"}
+        if sessions:
+            selected_sess = next((s for s in sessions if s.get("is_selected")), sessions[0])
+            is_browser_active = str(selected_sess.get("source") or "").lower() in browser_sources
+        else:
+            try:
+                is_browser_active = self.system_media.is_video_browser_active() is True
+            except Exception:
+                is_browser_active = False
+
+        if is_browser_active:
+            rows.append([
+                {"text": t("remote.sys_btn_fullscreen"), "callback_data": "sysmed:fullscreen"},
+                {"text": t("remote.sys_btn_exit_fullscreen"), "callback_data": "sysmed:exit_fullscreen"},
+            ])
+
         if len(sessions) >= 2:
             self._smtc_session_ids = [str(s.get("app_id") or "") for s in sessions[:6]]
             switcher_btns: List[Dict[str, str]] = []
@@ -1768,7 +1785,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             welcome = t(
                 "tg.welcome",
-                version="1.4.3",
+                version="1.4.4",
                 bridge_name=self.bridge_name,
                 user_id=user_id,
                 status=self.status.value,
@@ -1785,7 +1802,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             st = t(
                 "tg.status_text",
-                version="1.4.3",
+                version="1.4.4",
                 bridge_name=self.bridge_name,
                 status=self.status.value,
                 session_id=job_conversation_id or t("tg.session_unset"),

@@ -9,6 +9,7 @@ using pure ctypes Win32 API:
 
 import sys
 import re
+import time
 import asyncio
 import concurrent.futures
 import ctypes
@@ -27,9 +28,18 @@ VK_MEDIA_NEXT_TRACK = 0xB0   # 176
 VK_MEDIA_PREV_TRACK = 0xB1   # 177
 VK_MEDIA_STOP = 0xB2         # 178
 VK_MEDIA_PLAY_PAUSE = 0xB3   # 179
+VK_ESCAPE = 0x1B             # 27
+VK_F = 0x46                  # 70
+SCAN_ESCAPE = 0x01
+SCAN_F = 0x21
+SW_RESTORE = 9
 
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
+
+_BROWSER_SOURCES = frozenset({
+    "edge", "chrome", "vivaldi", "brave", "opera", "firefox", "youtube", "youtube music"
+})
 
 WM_APPCOMMAND = 0x0319
 APPCOMMAND_MAP: Dict[str, int] = {
@@ -626,11 +636,162 @@ class SystemMediaController:
             "display": display,
         }
 
+    def is_video_browser_active(self) -> bool:
+        """Returns True if the active selected player is a browser/YouTube source supporting fullscreen."""
+        sessions = self.list_media_sessions()
+        if sessions:
+            selected = next((s for s in sessions if s.get("is_selected")), sessions[0])
+            return str(selected.get("source") or "").lower() in _BROWSER_SOURCES
+        try:
+            st = self.get_status()
+            return bool(st.get("running")) and str(st.get("source") or "").lower() in _BROWSER_SOURCES
+        except Exception:
+            return False
+
+    def _find_browser_window_hwnd(self, preferred_source: Optional[str] = None) -> Optional[int]:
+        """Finds a visible browser window HWND (preferring YouTube + active browser source)."""
+        user32 = self._get_user32()
+        if sys.platform != "win32" or user32 is None:
+            return None
+
+        try:
+            from ctypes import wintypes
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        except Exception:
+            WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        pref_low = str(preferred_source or "").strip().lower()
+        pref_map = {
+            "edge": ("microsoft edge", "edge"),
+            "chrome": ("google chrome", "chrome"),
+            "vivaldi": ("vivaldi",),
+            "brave": ("brave",),
+            "opera": ("opera",),
+            "firefox": ("mozilla firefox", "firefox"),
+        }
+        pref_tokens = pref_map.get(pref_low, (pref_low,) if pref_low else ())
+        all_browser_tokens = (
+            "microsoft edge", "google chrome", "яндекс браузер",
+            "yandex browser", "vivaldi", "brave", "opera", "mozilla firefox",
+        )
+        candidates: List[Tuple[int, int]] = []
+
+        def _enum_cb(hwnd: int, lparam: int) -> bool:
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                tbuf = ctypes.create_unicode_buffer(512)
+                user32.GetWindowTextW(hwnd, tbuf, 512)
+                raw_title = tbuf.value.strip()
+                if not raw_title:
+                    return True
+                low_title = raw_title.lower()
+                if "potplayer" in low_title or "telegram" in low_title:
+                    return True
+
+                has_yt = "youtube" in low_title
+                matches_pref = any(tok and tok in low_title for tok in pref_tokens)
+                matches_any_browser = any(tok in low_title for tok in all_browser_tokens)
+
+                if has_yt and matches_pref:
+                    candidates.append((1, hwnd))
+                elif has_yt:
+                    candidates.append((2, hwnd))
+                elif matches_pref:
+                    candidates.append((3, hwnd))
+                elif not pref_tokens and matches_any_browser:
+                    candidates.append((4, hwnd))
+            except Exception:
+                pass
+            return True
+
+        cb = WNDENUMPROC(_enum_cb)
+        try:
+            user32.EnumWindows(cb, 0)
+        except Exception:
+            pass
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1]
+
+    def _focus_window(self, hwnd: int) -> None:
+        """Restores (if minimized) and brings target browser window to foreground."""
+        user32 = self._get_user32()
+        if sys.platform != "win32" or user32 is None or not hwnd:
+            return
+        attached = False
+        fg_tid = 0
+        cur_tid = 0
+        try:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+        except Exception:
+            pass
+        try:
+            fg_hwnd = user32.GetForegroundWindow()
+            kernel32 = getattr(getattr(ctypes, "windll", None), "kernel32", None)
+            if fg_hwnd and kernel32 is not None:
+                fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None)
+                cur_tid = kernel32.GetCurrentThreadId()
+                if isinstance(fg_tid, int) and isinstance(cur_tid, int) and fg_tid and cur_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(cur_tid, fg_tid, True)
+                    attached = True
+        except Exception:
+            pass
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        except Exception as e:
+            logger.debug(f"SetForegroundWindow warning for browser hwnd={hwnd}: {e}")
+        finally:
+            if attached:
+                try:
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+                except Exception:
+                    pass
+
+    def _send_browser_key(self, vk_code: int, scan_code: int, action: str, toast_key: str) -> Dict[str, Any]:
+        """Focuses YouTube/browser window and sends F (fullscreen) or Esc (exit fullscreen)."""
+        user32 = self._get_user32()
+        if sys.platform != "win32" or user32 is None:
+            return {"success": False, "message": t("remote.err_win_only")}
+
+        self._attach_default_desktop()
+        pref_source = self._format_smtc_source_name(self._selected_app_id) if self._selected_app_id else None
+        hwnd = self._find_browser_window_hwnd(preferred_source=pref_source)
+        if not hwnd:
+            return {"success": False, "message": t("remote.sys_err_no_browser")}
+
+        try:
+            self._focus_window(hwnd)
+            if not self._is_win32_mocked():
+                time.sleep(0.08)
+            user32.keybd_event(vk_code, scan_code, 0, 0)
+            user32.keybd_event(vk_code, scan_code, KEYEVENTF_KEYUP, 0)
+            return {
+                "success": True,
+                "message": t(toast_key),
+                "action": action,
+                "hwnd": hwnd,
+                "vk_code": vk_code,
+            }
+        except Exception as e:
+            logger.error(f"Failed to send browser key {action} (vk={hex(vk_code)}): {e}")
+            return {"success": False, "message": t("remote.err_key", error=e)}
+
     def execute_action(self, action: str) -> Dict[str, Any]:
         """
         Targets selected Windows SMTC session for playback controls when available,
-        falling back to Win32 multimedia keys / system volume (`VK_VOLUME_*`).
+        handles YouTube browser fullscreen/exit_fullscreen hotkeys,
+        and falls back to Win32 multimedia keys / system volume (`VK_VOLUME_*`).
         """
+        if action == "fullscreen":
+            return self._send_browser_key(VK_F, SCAN_F, "fullscreen", "remote.sys_cmd_fullscreen")
+        if action == "exit_fullscreen":
+            return self._send_browser_key(VK_ESCAPE, SCAN_ESCAPE, "exit_fullscreen", "remote.sys_cmd_exit_fullscreen")
+
         if action not in SYSTEM_MEDIA_COMMANDS:
             return {"success": False, "message": t("remote.err_unknown_cmd", action=action)}
 

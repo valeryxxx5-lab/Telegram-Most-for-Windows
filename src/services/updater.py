@@ -34,7 +34,7 @@ from src.i18n import t
 
 logger = logging.getLogger("TelegramMost.Updater")
 
-__version__ = "1.4.3"
+__version__ = "1.4.4"
 
 DEFAULT_GITHUB_REPO = "valeryxxx5-lab/Telegram-Most-for-Windows"
 GITHUB_API_TEMPLATE = "https://api.github.com/repos/{repo}/releases/latest"
