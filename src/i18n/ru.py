@@ -465,6 +465,7 @@ STRINGS = {
     "remote.sys_status_idle": "⚪ **Статус:** _Активный аудиоплеер не обнаружен_",
     "remote.sys_hint_idle": "Кнопки ниже управляют глобальными медиа-клавишами и системной громкостью Windows.",
     "remote.sys_source_fallback": "Системное аудио Windows",
+    "remote.sys_switched": "🎛️ Активный плеер: {source}",
     "remote.sys_track_idle": "Фоновый плеер не обнаружен (кнопки управляют системным звуком)",
     "remote.toast_mode_music": "🎵 Режим: Музыка (Яндекс / Spotify)",
     "remote.toast_mode_cinema": "🎬 Режим: Кино (PotPlayer)",

@@ -193,6 +193,7 @@ class TelegramBridgeCore:
         # Universal System Media Controller for Yandex Music, Spotify, YouTube (v1.2.0 Sprint 3)
         from src.services.system_media_controller import SystemMediaController
         self.system_media = SystemMediaController()
+        self._smtc_session_ids: List[str] = []
         self._remote_mode_override: Optional[str] = None
         self._cached_ls_exe: Optional[Path] = None
         
@@ -1020,27 +1021,41 @@ class TelegramBridgeCore:
 
     def get_music_remote_markup(self) -> Dict[str, Any]:
         """Builds interactive inline keyboard for universal background music control (Music Mode)."""
-        return {
-            "inline_keyboard": [
-                [
-                    {"text": t("remote.sys_btn_prev"), "callback_data": "sysmed:prev"},
-                    {"text": t("remote.sys_btn_play_pause"), "callback_data": "sysmed:play_pause"},
-                    {"text": t("remote.sys_btn_next"), "callback_data": "sysmed:next"},
-                ],
-                [
-                    {"text": t("remote.pot_btn_voldn"), "callback_data": "sysmed:voldn"},
-                    {"text": t("remote.pot_btn_volup"), "callback_data": "sysmed:volup"},
-                    {"text": t("remote.pot_btn_mute"), "callback_data": "sysmed:mute"},
-                ],
-                [
-                    {"text": t("remote.btn_to_cinema"), "callback_data": "pot:mode:cinema"},
-                ],
-                [
-                    {"text": t("remote.btn_refresh_status"), "callback_data": "sysmed:status"},
-                    {"text": t("remote.btn_hide"), "callback_data": "sysmed:close"},
-                ],
-            ]
-        }
+        rows: List[List[Dict[str, str]]] = [
+            [
+                {"text": t("remote.sys_btn_prev"), "callback_data": "sysmed:prev"},
+                {"text": t("remote.sys_btn_play_pause"), "callback_data": "sysmed:play_pause"},
+                {"text": t("remote.sys_btn_next"), "callback_data": "sysmed:next"},
+            ],
+            [
+                {"text": t("remote.pot_btn_voldn"), "callback_data": "sysmed:voldn"},
+                {"text": t("remote.pot_btn_volup"), "callback_data": "sysmed:volup"},
+                {"text": t("remote.pot_btn_mute"), "callback_data": "sysmed:mute"},
+            ],
+        ]
+        try:
+            sessions = self.system_media.list_media_sessions()
+        except Exception:
+            sessions = []
+        if len(sessions) >= 2:
+            self._smtc_session_ids = [str(s.get("app_id") or "") for s in sessions[:6]]
+            switcher_btns: List[Dict[str, str]] = []
+            for idx, sess in enumerate(sessions[:6]):
+                prefix = "✅ " if sess.get("is_selected") else ("▶️ " if sess.get("playing") else "⏸️ ")
+                label = f"{prefix}{sess.get('source', '')}"[:28]
+                switcher_btns.append({"text": label, "callback_data": f"sysmed:sel:{idx}"})
+            for i in range(0, len(switcher_btns), 2):
+                rows.append(switcher_btns[i:i + 2])
+        rows.extend([
+            [
+                {"text": t("remote.btn_to_cinema"), "callback_data": "pot:mode:cinema"},
+            ],
+            [
+                {"text": t("remote.btn_refresh_status"), "callback_data": "sysmed:status"},
+                {"text": t("remote.btn_hide"), "callback_data": "sysmed:close"},
+            ],
+        ])
+        return {"inline_keyboard": rows}
 
     def get_music_remote_text(self) -> str:
         """Generates formatted status message for universal Music Remote (Yandex Music / Spotify / YouTube)."""
@@ -1753,7 +1768,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             welcome = t(
                 "tg.welcome",
-                version="1.4.2",
+                version="1.4.3",
                 bridge_name=self.bridge_name,
                 user_id=user_id,
                 status=self.status.value,
@@ -1770,7 +1785,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             st = t(
                 "tg.status_text",
-                version="1.4.2",
+                version="1.4.3",
                 bridge_name=self.bridge_name,
                 status=self.status.value,
                 session_id=job_conversation_id or t("tg.session_unset"),
@@ -2052,6 +2067,27 @@ class TelegramBridgeCore:
                     await self.edit_telegram_message(chat_id, message_id, updated_text)
                     await self.edit_message_reply_markup(chat_id, message_id, self.get_music_remote_markup())
                 await self.answer_callback_query(callback_id, t("remote.toast_refreshed"))
+                return
+
+            if sys_action.startswith("sel:"):
+                sel_result = None
+                try:
+                    sel_idx = int(sys_action.split(":", 1)[1])
+                    if 0 <= sel_idx < len(self._smtc_session_ids):
+                        target_app = self._smtc_session_ids[sel_idx]
+                        sel_result = await asyncio.to_thread(self.system_media.select_session, target_app)
+                except ValueError:
+                    sel_result = None
+                if chat_id and message_id:
+                    updated_text = await asyncio.to_thread(self.get_music_remote_text)
+                    await self.edit_telegram_message(chat_id, message_id, updated_text)
+                    await self.edit_message_reply_markup(chat_id, message_id, self.get_music_remote_markup())
+                toast_src = (
+                    sel_result.get("source")
+                    if isinstance(sel_result, dict) and sel_result.get("source")
+                    else t("remote.sys_source_fallback")
+                )
+                await self.answer_callback_query(callback_id, t("remote.sys_switched", source=toast_src))
                 return
 
             res = await asyncio.to_thread(self.system_media.execute_action, sys_action)

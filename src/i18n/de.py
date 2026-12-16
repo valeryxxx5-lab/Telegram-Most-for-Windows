@@ -460,6 +460,7 @@ STRINGS = {
     "remote.sys_status_idle": "⚪ **Status:** _Kein aktiver Audioplayer erkannt_",
     "remote.sys_hint_idle": "Die Tasten unten steuern globale Medientasten und Systemlautstärke.",
     "remote.sys_source_fallback": "Windows Systemaudio",
+    "remote.sys_switched": "🎛️ Aktiver Player: {source}",
     "remote.sys_track_idle": "Kein Hintergrund-Player erkannt (Systemlautstärke aktiv)",
     "remote.toast_mode_music": "🎵 Modus: Musik (Spotify / YouTube)",
     "remote.toast_mode_cinema": "🎬 Modus: Kino (PotPlayer)",

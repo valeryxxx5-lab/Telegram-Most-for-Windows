@@ -148,7 +148,7 @@ class SettingsWindow:
         from tkinter import ttk
 
         self._ui_rendered_lang = get_language()
-        self.root.title(t("gui.window_title", version="1.4.2"))
+        self.root.title(t("gui.window_title", version="1.4.3"))
 
         # Bottom Action Bar - Packed FIRST with side="bottom" so it is NEVER clipped!
         bottom_bar = ttk.Frame(self.root)

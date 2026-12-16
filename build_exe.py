@@ -170,6 +170,13 @@ def build():
         "--hidden-import=PIL",
         "--hidden-import=PIL.IcoImagePlugin",
         "--hidden-import=PIL.PngImagePlugin",
+        "--hidden-import=winrt.runtime",
+        "--hidden-import=winrt.windows.foundation",
+        "--hidden-import=winrt.windows.foundation.collections",
+        "--hidden-import=winrt.windows.storage.streams",
+        "--hidden-import=winrt.windows.media.control",
+        "--collect-submodules=winrt",
+        "--collect-binaries=winrt",
         # Exclude unnecessary heavy packages
         "--exclude-module=setuptools",
         "--exclude-module=distutils",

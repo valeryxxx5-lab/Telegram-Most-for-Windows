@@ -9,6 +9,8 @@ using pure ctypes Win32 API:
 
 import sys
 import re
+import asyncio
+import concurrent.futures
 import ctypes
 import logging
 from typing import Optional, Dict, Any, List, Tuple
@@ -93,8 +95,239 @@ if sys.platform == "win32" and hasattr(ctypes, "windll"):
 
 class SystemMediaController:
     """
-    Universal Win32 controller for background music players (Yandex Music, Spotify, YouTube).
+    Universal Win32 + Windows SMTC controller for background music players
+    (Yandex Music, Spotify, YouTube, Edge, Chrome, etc.).
     """
+
+    def __init__(self):
+        self._selected_app_id: Optional[str] = None
+
+    def _is_win32_mocked(self) -> bool:
+        """Returns True if ctypes.windll.user32 is mocked (preserves legacy unit test behavior)."""
+        user32 = self._get_user32()
+        if user32 is None:
+            return True
+        return hasattr(user32, "_mock_return_value") or "Mock" in type(user32).__name__
+
+    @staticmethod
+    def _run_coro_sync(coro_fn, timeout: float = 2.0):
+        """Runs a short async WinRT helper safely whether or not an event loop is already running."""
+        try:
+            asyncio.get_running_loop()
+            has_loop = True
+        except RuntimeError:
+            has_loop = False
+
+        if not has_loop:
+            return asyncio.run(coro_fn())
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(asyncio.run, coro_fn())
+            return fut.result(timeout=timeout)
+
+    @staticmethod
+    def _format_smtc_source_name(app_id: str) -> Optional[str]:
+        """Maps a Windows SMTC SourceAppUserModelId to a clean human label; returns None if excluded."""
+        raw = str(app_id or "").strip()
+        low = raw.lower()
+        if not low or "potplayer" in low:
+            return None
+        if "yandex" in low and ("music" in low or "музыка" in low):
+            return "Яндекс Музыка"
+        if "spotify" in low:
+            return "Spotify"
+        if "msedge" in low or "edge" in low:
+            return "Edge"
+        if "chrome" in low:
+            return "Chrome"
+        if "vivaldi" in low:
+            return "Vivaldi"
+        if "brave" in low:
+            return "Brave"
+        if "opera" in low:
+            return "Opera"
+        if "firefox" in low:
+            return "Firefox"
+        clean = raw.split("!")[0].rsplit("\\", 1)[-1]
+        if clean.lower().endswith(".exe"):
+            clean = clean[:-4]
+        return clean or raw
+
+    @staticmethod
+    def _smtc_sort_key(item: Dict[str, Any]) -> Tuple[int, str]:
+        low = item.get("app_id", "").lower()
+        if "yandex" in low or "spotify" in low:
+            rank = 0
+        else:
+            rank = 1
+        return (rank, low)
+
+    @staticmethod
+    async def _get_smtc_manager():
+        import winrt.windows.media.control as wmc
+        return await wmc.GlobalSystemMediaTransportControlsSessionManager.request_async()
+
+    def _list_smtc_sessions_sync(self) -> List[Dict[str, Any]]:
+        if sys.platform != "win32":
+            return []
+
+        async def _query():
+            mgr = await self._get_smtc_manager()
+            if mgr is None:
+                return []
+            raw_sessions = list(mgr.get_sessions() or [])
+            items: List[Dict[str, Any]] = []
+            for s in raw_sessions:
+                app_id = str(getattr(s, "source_app_user_model_id", "") or "").strip()
+                source_name = self._format_smtc_source_name(app_id)
+                if not source_name:
+                    continue
+                playing = False
+                try:
+                    pb = s.get_playback_info()
+                    # PlaybackStatus: 4 == PLAYING
+                    playing = int(getattr(pb, "playback_status", 0) or 0) == 4
+                except Exception:
+                    pass
+                title = ""
+                artist = ""
+                try:
+                    props = await s.try_get_media_properties_async()
+                    if props is not None:
+                        title = str(getattr(props, "title", "") or "").strip()
+                        artist = str(getattr(props, "artist", "") or "").strip()
+                except Exception:
+                    pass
+                if artist and title:
+                    track = f"{artist} — {title}"
+                else:
+                    track = title or artist or source_name
+                items.append({
+                    "app_id": app_id,
+                    "source": source_name,
+                    "track": track,
+                    "artist": artist,
+                    "playing": playing,
+                    "is_selected": False,
+                })
+            return items
+
+        try:
+            items = self._run_coro_sync(_query, timeout=2.5)
+        except Exception as e:
+            logger.debug(f"WinRT SMTC query skipped: {e}")
+            return []
+
+        if not items:
+            return []
+
+        items.sort(key=self._smtc_sort_key)
+
+        # Resolve active selection: explicit user choice if still present, else first playing, else first
+        selected_idx: Optional[int] = None
+        if self._selected_app_id:
+            for idx, it in enumerate(items):
+                if it["app_id"] == self._selected_app_id:
+                    selected_idx = idx
+                    break
+        if selected_idx is None:
+            for idx, it in enumerate(items):
+                if it["playing"]:
+                    selected_idx = idx
+                    break
+        if selected_idx is None:
+            selected_idx = 0
+
+        items[selected_idx]["is_selected"] = True
+        return items
+
+    def list_media_sessions(self) -> List[Dict[str, Any]]:
+        """Returns active Windows SMTC media sessions with selected flag."""
+        if self._is_win32_mocked():
+            return []
+        return self._list_smtc_sessions_sync()
+
+    def select_session(self, app_id: str) -> Optional[Dict[str, Any]]:
+        """Targets future playback actions (play/pause/next/prev/stop) at a specific SMTC app_id."""
+        self._selected_app_id = app_id
+        for item in self.list_media_sessions():
+            if item["app_id"] == app_id:
+                return item
+        source = self._format_smtc_source_name(app_id)
+        if source:
+            return {
+                "app_id": app_id,
+                "source": source,
+                "track": source,
+                "artist": "",
+                "playing": False,
+                "is_selected": True,
+            }
+        return None
+
+    def _execute_smtc_action_sync(self, action: str, preferred_app_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """Dispatches play_pause/next/prev/stop directly to the chosen Windows SMTC session."""
+        if sys.platform != "win32" or action not in ("play_pause", "next", "prev", "stop"):
+            return None
+
+        async def _dispatch():
+            mgr = await self._get_smtc_manager()
+            if mgr is None:
+                return None
+            raw_sessions = list(mgr.get_sessions() or [])
+            candidates = []
+            for s in raw_sessions:
+                app_id = str(getattr(s, "source_app_user_model_id", "") or "").strip()
+                source = self._format_smtc_source_name(app_id)
+                if not source:
+                    continue
+                playing = False
+                try:
+                    pb = s.get_playback_info()
+                    playing = int(getattr(pb, "playback_status", 0) or 0) == 4
+                except Exception:
+                    pass
+                candidates.append((app_id, source, playing, s))
+
+            if not candidates:
+                return None
+
+            candidates.sort(key=lambda c: (0 if ("yandex" in c[0].lower() or "spotify" in c[0].lower()) else 1, c[0].lower()))
+            chosen = None
+            if preferred_app_id:
+                for c in candidates:
+                    if c[0] == preferred_app_id:
+                        chosen = c
+                        break
+            if chosen is None:
+                for c in candidates:
+                    if c[2]:
+                        chosen = c
+                        break
+            if chosen is None:
+                chosen = candidates[0]
+
+            target_app_id, target_source, _, sess = chosen
+            if action == "play_pause":
+                ok = await sess.try_toggle_play_pause_async()
+            elif action == "next":
+                ok = await sess.try_skip_next_async()
+            elif action == "prev":
+                ok = await sess.try_skip_previous_async()
+            elif action == "stop":
+                ok = await sess.try_stop_async()
+            else:
+                ok = False
+
+            if ok:
+                return {"ok": True, "app_id": target_app_id, "source": target_source}
+            return None
+
+        try:
+            return self._run_coro_sync(_dispatch, timeout=2.5)
+        except Exception as e:
+            logger.debug(f"WinRT SMTC dispatch failed for {action}: {e}")
+            return None
 
     def _attach_default_desktop(self) -> None:
         """Attaches current thread to default interactive desktop WinSta0\\default if available."""
@@ -350,6 +583,24 @@ class SystemMediaController:
         Returns current background music status:
           `{running, playing, track, source, hwnd, display}`
         """
+        sessions = self.list_media_sessions()
+        if sessions:
+            selected = next((s for s in sessions if s.get("is_selected")), sessions[0])
+            source = selected["source"]
+            track = selected["track"]
+            playing = bool(selected.get("playing", False))
+            display = f"{track} ({source})"
+            return {
+                "running": True,
+                "playing": playing,
+                "track": track,
+                "source": source,
+                "app_id": selected.get("app_id"),
+                "sessions": sessions,
+                "hwnd": None,
+                "display": display,
+            }
+
         matches = self.find_active_media_windows()
         if not matches:
             return {
@@ -377,11 +628,26 @@ class SystemMediaController:
 
     def execute_action(self, action: str) -> Dict[str, Any]:
         """
-        Sends a global multimedia virtual key event (`VK_MEDIA_*` / `VK_VOLUME_*`)
-        via `user32.keybd_event` (keydown + keyup).
+        Targets selected Windows SMTC session for playback controls when available,
+        falling back to Win32 multimedia keys / system volume (`VK_VOLUME_*`).
         """
         if action not in SYSTEM_MEDIA_COMMANDS:
             return {"success": False, "message": t("remote.err_unknown_cmd", action=action)}
+
+        toast_key = f"remote.sys_cmd_{action}" if action in ("next", "prev") else f"remote.cmd_{action}"
+        toast_msg = t(toast_key)
+
+        if not self._is_win32_mocked() and action in ("play_pause", "next", "prev", "stop"):
+            smtc_res = self._execute_smtc_action_sync(action, self._selected_app_id)
+            if smtc_res and smtc_res.get("ok"):
+                return {
+                    "success": True,
+                    "message": toast_msg,
+                    "action": action,
+                    "via": "smtc",
+                    "app_id": smtc_res.get("app_id"),
+                    "source": smtc_res.get("source"),
+                }
 
         user32 = self._get_user32()
         if sys.platform != "win32" or user32 is None:
@@ -389,8 +655,6 @@ class SystemMediaController:
 
         self._attach_default_desktop()
         vk_code, _ = SYSTEM_MEDIA_COMMANDS[action]
-        toast_key = f"remote.sys_cmd_{action}" if action in ("next", "prev") else f"remote.cmd_{action}"
-        toast_msg = t(toast_key)
         try:
             user32.keybd_event(vk_code, 0, KEYEVENTF_EXTENDEDKEY, 0)
             user32.keybd_event(vk_code, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0)

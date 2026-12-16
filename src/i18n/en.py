@@ -463,6 +463,7 @@ STRINGS = {
     "remote.sys_status_idle": "⚪ **Status:** _No active audio player detected_",
     "remote.sys_hint_idle": "Buttons below control global media keys and Windows system volume.",
     "remote.sys_source_fallback": "Windows System Audio",
+    "remote.sys_switched": "🎛️ Active player: {source}",
     "remote.sys_track_idle": "No background player detected (buttons control system audio)",
     "remote.toast_mode_music": "🎵 Mode: Music (Spotify / YouTube)",
     "remote.toast_mode_cinema": "🎬 Mode: Cinema (PotPlayer)",

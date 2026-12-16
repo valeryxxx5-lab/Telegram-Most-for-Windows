@@ -1,11 +1,11 @@
-# 🌉 Telegram Most for Windows (v1.4.2)
+# 🌉 Telegram Most for Windows (v1.4.3)
 
 [English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md)
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-316%20passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-320%20passed-brightgreen.svg)
 ![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
@@ -51,7 +51,7 @@
 
 ---
 
-## 🚀 Key Features (v1.4.2)
+## 🚀 Key Features (v1.4.3)
 
 ### 🌐 0. Full Multilingual Support (RU / EN / DE / UK)
 * **4 Built-In Languages:** Complete localization across **🇷🇺 Russian (`ru`)**, **🇬🇧 English (`en`)**, **🇩🇪 German (`de`)**, and **🇺🇦 Ukrainian (`uk`)**.
@@ -95,12 +95,12 @@
 ## 📦 Quick Start
 
 ### Option 1: Standard Windows Installer (Recommended)
-1. Download **`Telegram_Most_v1.4.2_Setup.exe`** from [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest).
+1. Download **`Telegram_Most_v1.4.3_Setup.exe`** from [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest).
 2. Run the setup wizard: choose your language (`RU / EN / DE / UK`), install scope (**Current User** without admin rights or **All Users**), destination folder, shortcuts, and Windows autostart (5-minute delayed startup is recommended by default).
 3. The wizard includes built-in pre-install preparation notes and quick-start hints right after installation.
 
 ### Option 2: Portable Windows ZIP (No Installation Required)
-1. Download **`Telegram_Most_v1.4.2_Portable_Release.zip`** from [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) *(this archive is also used by the built-in auto-updater)*.
+1. Download **`Telegram_Most_v1.4.3_Portable_Release.zip`** from [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) *(this archive is also used by the built-in auto-updater)*.
 2. Extract it to any folder of your choice (e.g., `D:\Programs\TelegramMost`).
 3. Launch **`start_now.vbs`** (or `TelegramMost.exe --minimized`) to start silently in the system tray.
 4. *(Optional)* Add a shortcut to **`delayed_autostart.vbs`** in your Windows Startup folder (`Win + R` → `shell:startup`) for delayed startup after login.
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *(If your system uses a local HTTP proxy, set `NO_PROXY=127.0.0.1,localhost` for local loopback tests.)*
 
-Current **v1.4.2** verification result: **`316 passed, 2 skipped`** (0 failures).
+Current **v1.4.3** verification result: **`320 passed, 2 skipped`** (0 failures).
 
 ---
 
