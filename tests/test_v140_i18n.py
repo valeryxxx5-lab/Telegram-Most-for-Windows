@@ -54,15 +54,15 @@ class TestI18nLocalesAndAPI(unittest.TestCase):
         set_language(DEFAULT_LANGUAGE)
 
     def test_all_four_locales_have_exact_key_and_placeholder_parity(self):
-        self.assertEqual(set(LANGUAGE_CODES), {"ru", "en", "de", "uk"})
-        self.assertEqual(set(SUPPORTED_LANGUAGES.keys()), {"ru", "en", "de", "uk"})
-        self.assertEqual(set(LOCALES.keys()), {"ru", "en", "de", "uk"})
+        self.assertEqual(set(LANGUAGE_CODES), {"ru", "en", "de", "uk", "zh", "es"})
+        self.assertEqual(set(SUPPORTED_LANGUAGES.keys()), {"ru", "en", "de", "uk", "zh", "es"})
+        self.assertEqual(set(LOCALES.keys()), {"ru", "en", "de", "uk", "zh", "es"})
 
         base_locale = LOCALES["ru"]
         base_keys = set(base_locale.keys())
         self.assertGreaterEqual(len(base_keys), 400)
 
-        for code in ("en", "de", "uk"):
+        for code in ("en", "de", "uk", "zh", "es"):
             target = LOCALES[code]
             self.assertEqual(set(target.keys()), base_keys, f"Key mismatch in locale '{code}'")
             for k in base_keys:
@@ -82,6 +82,11 @@ class TestI18nLocalesAndAPI(unittest.TestCase):
         self.assertEqual(normalize_language("de-DE"), "de")
         self.assertEqual(normalize_language("ua"), "uk")
         self.assertEqual(normalize_language("uk_UA"), "uk")
+        self.assertEqual(normalize_language("zh"), "zh")
+        self.assertEqual(normalize_language("zh_CN"), "zh")
+        self.assertEqual(normalize_language("cn"), "zh")
+        self.assertEqual(normalize_language("es"), "es")
+        self.assertEqual(normalize_language("es-ES"), "es")
         self.assertEqual(normalize_language("fr"), "ru")
         self.assertEqual(normalize_language(None), "ru")
 
@@ -115,7 +120,7 @@ class TestI18nLocalesAndAPI(unittest.TestCase):
         self.assertEqual(t("gui.window_title", version="1.4.0"), "Telegram Most v1.4.0 — Settings")
 
         kb_lang_all = all_translations("tg.kb_lang")
-        self.assertEqual(kb_lang_all, {"🌐 Язык", "🌐 Language", "🌐 Sprache", "🌐 Мова"})
+        self.assertEqual(kb_lang_all, {"🌐 Язык", "🌐 Language", "🌐 Sprache", "🌐 Мова", "🌐 语言", "🌐 Idioma"})
 
     def test_stt_and_tts_language_mappings(self):
         set_language("ru")
@@ -134,6 +139,14 @@ class TestI18nLocalesAndAPI(unittest.TestCase):
         set_language("uk")
         self.assertEqual(get_stt_language(), "uk-UA")
         self.assertEqual(get_tts_voice(), "uk-UA-OstapNeural")
+
+        set_language("zh")
+        self.assertEqual(get_stt_language(), "zh-CN")
+        self.assertEqual(get_tts_voice(), "zh-CN-YunxiNeural")
+
+        set_language("es")
+        self.assertEqual(get_stt_language(), "es-ES")
+        self.assertEqual(get_tts_voice(), "es-ES-AlvaroNeural")
 
 
 class TestConfigManagerAndServicesI18n(unittest.TestCase):
@@ -272,7 +285,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         markup = self.bridge.send_telegram_message.call_args.kwargs["reply_markup"]
         self.assertIn("Выбор языка", text_sent)
         flat_cb = [btn["callback_data"] for row in markup["inline_keyboard"] for btn in row]
-        self.assertEqual(flat_cb, ["lang:ru", "lang:en", "lang:de", "lang:uk"])
+        self.assertEqual(flat_cb, ["lang:ru", "lang:en", "lang:de", "lang:uk", "lang:zh", "lang:es"])
 
         # 2. Unauthorized callback must be blocked at both process_update (Silent Drop) and handle_callback_query (Fail-Closed)
         unauth_update = self._cb_update("lang:en", user_id=999999999, chat_id=999999999)
@@ -314,7 +327,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kb_rows[2][0]["text"], "🌐 Language")
 
         # 4. Cross-language Reply Keyboard buttons must route cleanly in active & even mismatched texts
-        for btn_text in ("🌐 Language", "🌐 Sprache", "🌐 Мова", "🌐 Язык"):
+        for btn_text in ("🌐 Language", "🌐 Sprache", "🌐 Мова", "🌐 Язык", "🌐 语言", "🌐 Idioma"):
             self.bridge.send_telegram_message.reset_mock()
             await self.bridge.process_update(self._msg_update(btn_text))
             self.bridge.forward_to_agent.assert_not_awaited()
@@ -326,7 +339,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/status"))
         de_status = self.bridge.send_telegram_message.call_args.args[1]
-        self.assertIn("Telegram Most Diagnose v1.4.5", de_status)
+        self.assertIn("Telegram Most Diagnose v1.5.0", de_status)
 
         # 6. Switch to Ukrainian via callback, check /start & dialog reply button routing
         await self.bridge.process_update(self._cb_update("lang:uk"))
@@ -340,6 +353,32 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         await self.bridge.process_update(self._msg_update("💬 Діалог: Test ▾"))
         self.bridge.forward_to_agent.assert_not_awaited()
         self.assertEqual(self.bridge.send_telegram_message.call_args.args[1], "Оберіть активний чат:")
+
+        # 7. Switch to Simplified Chinese via callback, check /status & /start
+        await self.bridge.process_update(self._cb_update("lang:zh"))
+        self.assertEqual(get_language(), "zh")
+        self.bridge.send_telegram_message.reset_mock()
+        await self.bridge.process_update(self._msg_update("/status"))
+        zh_status = self.bridge.send_telegram_message.call_args.args[1]
+        self.assertIn("Telegram Most 诊断信息 v1.5.0", zh_status)
+
+        self.bridge.send_telegram_message.reset_mock()
+        await self.bridge.process_update(self._msg_update("/start"))
+        zh_welcome = self.bridge.send_telegram_message.call_args.args[1]
+        self.assertIn("已授权", zh_welcome)
+
+        # 8. Switch to Spanish via callback, check /status & /start
+        await self.bridge.process_update(self._cb_update("lang:es"))
+        self.assertEqual(get_language(), "es")
+        self.bridge.send_telegram_message.reset_mock()
+        await self.bridge.process_update(self._msg_update("/status"))
+        es_status = self.bridge.send_telegram_message.call_args.args[1]
+        self.assertIn("Diagnóstico de Telegram Most v1.5.0", es_status)
+
+        self.bridge.send_telegram_message.reset_mock()
+        await self.bridge.process_update(self._msg_update("/start"))
+        es_welcome = self.bridge.send_telegram_message.call_args.args[1]
+        self.assertIn("autorizado", es_welcome)
 
 
 if __name__ == "__main__":

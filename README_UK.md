@@ -1,12 +1,12 @@
-# 🌉 Telegram Most for Windows (v1.4.5)
+# 🌉 Telegram Most for Windows (v1.5.0)
 
-[English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md)
+[English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md) | [中文](README_ZH.md) | [Español](README_ES.md)
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Tests](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)
-![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK-blueviolet.svg)
+![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK%20%7C%20ZH%20%7C%20ES-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
 > **Telegram Most for Windows** — автономний системний шлюз для Windows, що поєднує **Telegram Bot API**, **MTProto Userbot** (моніторинг особистих чатів), локальний захищений **REST / MCP API** для ШІ-агентів та скриптів, пульт керування **PotPlayer** і медіатекою, а також підсистему **автооновлення через GitHub Releases**.
@@ -51,15 +51,15 @@
 
 ---
 
-## 🚀 Основні можливості (v1.4.5)
+## 🚀 Основні можливості (v1.5.0)
 
-### 🌐 0. Повна багатомовність (RU / EN / DE / UK)
-* **4 мови «з коробки»:** повна локалізація інтерфейсу для **🇷🇺 Русский (`ru`)**, **🇬🇧 English (`en`)**, **🇩🇪 Deutsch (`de`)** та **🇺🇦 Українська (`uk`)**.
+### 🌐 0. Повна багатомовність (RU / EN / DE / UK / ZH / ES)
+* **6 мов «з коробки»:** повна локалізація інтерфейсу для **🇷🇺 Русский (`ru`)**, **🇬🇧 English (`en`)**, **🇩🇪 Deutsch (`de`)**, **🇺🇦 Українська (`uk`)**, **🇨🇳 中文 (`zh`)** та **🇪🇸 Español (`es`)**.
 * **Миттєве перемикання з будь-якої точки:**
   * У **вікні налаштувань Windows** (випадний список `🌐 Мова` на нижній панелі);
   * У **системному треї** (підменю `🌐 Мова` з миттєвим оновленням усіх пунктів);
   * У **Telegram-боті** (команда `/lang`, кнопка `🌐 Мова` на Reply-клавіатурі або кнопка в `/status`).
-* **Синхронізація всіх контурів:** зміна мови автоматично оновлює меню команд бота (`/setMyCommands`), Reply- та Inline-клавіатури, пульти PotPlayer/музики, медіатеку, сповіщення про оновлення, спливаючі підказки в треї та мову розпізнавання мовлення STT (`ru-RU` / `en-US` / `de-DE` / `uk-UA`), а також зберігається у `settings.json` (`ui_language`).
+* **Синхронізація всіх контурів:** зміна мови автоматично оновлює меню команд бота (`/setMyCommands`), Reply- та Inline-клавіатури, пульти PotPlayer/музики, медіатеку, сповіщення про оновлення, спливаючі підказки в треї та мову розпізнавання мовлення STT (`ru-RU` / `en-US` / `de-DE` / `uk-UA` / `zh-CN` / `es-ES`), а також зберігається у `settings.json` (`ui_language`).
 
 ### 🤖 1. Подвійний контур Telegram (Bot API + MTProto Userbot)
 * **Надійна доставка чернеток із підтвердженням:** чернетка відповіді видаляється лише після реального підтвердження доставки від MTProto (тайм-аут `12s` + захист від подвійного кліку `in_flight`). У разі збою мережі або ліміту `TokenBucket` чернетка зберігається із зазначенням причини для повторного надсилання в 1 клік.
@@ -95,12 +95,12 @@
 ## 📦 Швидкий старт
 
 ### Варіант 1. Стандартний інсталятор Windows (рекомендовано)
-1. Завантажте **`Telegram_Most_v1.4.5_Setup.exe`** зі сторінки [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest).
-2. Запустіть майстер встановлення: оберіть мову (`RU / EN / DE / UK`), режим встановлення (**лише для себе** без прав адміністратора або **для всіх користувачів**), папку призначення, ярлики та автозапуск (за замовчуванням рекомендовано відкладений старт через 5 хв після входу у Windows).
+1. Завантажте **`Telegram_Most_v1.5.0_Setup.exe`** зі сторінки [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest).
+2. Запустіть майстер встановлення: оберіть мову (`RU / EN / DE / UK / ZH / ES`), режим встановлення (**лише для себе** без прав адміністратора або **для всіх користувачів**), папку призначення, ярлики та автозапуск (за замовчуванням рекомендовано відкладений старт через 5 хв після входу у Windows).
 3. У майстер вбудовано стислу пам'ятку з підготовки та підказки для першого запуску.
 
 ### Варіант 2. Портативна версія (ZIP без встановлення)
-1. Завантажте **`Telegram_Most_v1.4.5_Portable_Release.zip`** зі сторінки [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) *(цей самий архів використовується вбудованою службою автооновлення)*.
+1. Завантажте **`Telegram_Most_v1.5.0_Portable_Release.zip`** зі сторінки [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) *(цей самий архів використовується вбудованою службою автооновлення)*.
 2. Розпакуйте архів у будь-яку зручну папку (наприклад, `D:\Programs\TelegramMost`).
 3. Запустіть **`start_now.vbs`** (або `TelegramMost.exe --minimized`) — значок програми з'явиться в системному треї.
 4. *(За бажанням)* Для автозапуску разом із Windows додайте ярлик на **`delayed_autostart.vbs`** у папку Автозавантаження (`Win + R` → `shell:startup`).
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *(Якщо в системі увімкнено локальний HTTP-проксі, для loopback-тестів додайте `NO_PROXY=127.0.0.1,localhost`.)*
 
-Актуальний прогін **v1.4.5**: **`325 passed, 2 skipped`** (0 помилок).
+Актуальний прогін **v1.5.0**: **`325 passed, 2 skipped`** (0 помилок).
 
 ---
 

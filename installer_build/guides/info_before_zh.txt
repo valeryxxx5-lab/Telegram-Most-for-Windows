@@ -1,0 +1,16 @@
+﻿欢迎使用 Telegram Most for Windows v1.5.0 安装向导！
+
+Telegram Most for Windows 是一款面向 Windows 10/11 的自主运行系统级网关，集成了 Telegram Bot API、MTProto Userbot、本机 fail-closed REST/MCP 网关 (127.0.0.1)、PotPlayer / 系统媒体遥控器以及本地媒体库浏览器。
+
+安装前须知：
+
+1. 安装权限与目标目录：
+   • 您既可选择“仅为我安装”（无需管理员权限），也可选择“为所有用户安装”（需管理员 UAC 提权）。
+   • 可自由选择安装目录。所有个人配置、加密 Token 及 Telegram 会话均独立保存在 %APPDATA%\TelegramMost 中，升级或重装时不会丢失。
+
+2. 3 步快速准备清单：
+   [1] Bot Token — 在 Telegram 中通过 @BotFather 创建机器人并复制其 Token。
+   [2] Allowed User ID — 通过 @userinfobot 查询您的数字 Telegram ID（其他任何 ID 的访问都将被 fail-closed 严格拦截）。
+   [3] MTProto 会话（可选）— 如需启用私聊监控和原生表情回应，请在 my.telegram.org 申请 API_ID 和 API_HASH。
+
+请点击“下一步”选择安装目录和配置选项。

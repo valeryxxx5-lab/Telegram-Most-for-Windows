@@ -1,16 +1,16 @@
-﻿Welcome to the Telegram Most for Windows v1.4.0 Setup Wizard!
-
-Telegram Most for Windows is an autonomous Windows 10/11 system gateway bridging Telegram Bot API, MTProto Userbot, a fail-closed loopback REST/MCP gateway (127.0.0.1), PotPlayer / system media remote controls, and a local media library explorer.
-
-Before you install:
-
-1. Installation Privileges & Destination Folder:
-   • You can install either "For current user only" (no Administrator rights required) or "For all users" (with Administrator UAC elevation).
-   • You can choose any destination folder. All personal settings, encrypted tokens, and Telegram sessions are stored separately in %APPDATA%\TelegramMost and remain preserved across upgrades.
-
-2. Quick Preparation Checklist (3 Steps):
-   [1] Bot Token — Create a bot and copy its token from @BotFather in Telegram.
-   [2] Allowed User ID — Find your numeric Telegram ID via @userinfobot (access from any other ID is strictly blocked fail-closed).
-   [3] MTProto Session (Optional) — Get API_ID and API_HASH at my.telegram.org if you want personal chat monitoring and native reactions.
-
-Click Next to choose your destination folder and installation options.
+﻿Welcome to the Telegram Most for Windows v1.5.0 Setup Wizard!
+
+Telegram Most for Windows is an autonomous Windows 10/11 system gateway bridging Telegram Bot API, MTProto Userbot, a fail-closed loopback REST/MCP gateway (127.0.0.1), PotPlayer / system media remote controls, and a local media library explorer.
+
+Before you install:
+
+1. Installation Privileges & Destination Folder:
+   • You can install either "For current user only" (no Administrator rights required) or "For all users" (with Administrator UAC elevation).
+   • You can choose any destination folder. All personal settings, encrypted tokens, and Telegram sessions are stored separately in %APPDATA%\TelegramMost and remain preserved across upgrades.
+
+2. Quick Preparation Checklist (3 Steps):
+   [1] Bot Token — Create a bot and copy its token from @BotFather in Telegram.
+   [2] Allowed User ID — Find your numeric Telegram ID via @userinfobot (access from any other ID is strictly blocked fail-closed).
+   [3] MTProto Session (Optional) — Get API_ID and API_HASH at my.telegram.org if you want personal chat monitoring and native reactions.
+
+Click Next to choose your destination folder and installation options.

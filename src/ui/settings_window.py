@@ -148,7 +148,7 @@ class SettingsWindow:
         from tkinter import ttk
 
         self._ui_rendered_lang = get_language()
-        self.root.title(t("gui.window_title", version="1.4.5"))
+        self.root.title(t("gui.window_title", version="1.5.0"))
 
         # Bottom Action Bar - Packed FIRST with side="bottom" so it is NEVER clipped!
         bottom_bar = ttk.Frame(self.root)
@@ -377,7 +377,7 @@ class SettingsWindow:
         # 2. Allowed User ID
         uid_hdr_frame = ttk.Frame(content)
         uid_hdr_frame.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(2, 1))
-        ttk.Label(uid_hdr_frame, text="Allowed User ID (Telegram ID):", style="Title.TLabel").pack(side="left")
+        ttk.Label(uid_hdr_frame, text=t("gui.uid_label"), style="Title.TLabel").pack(side="left")
         btn_uid_info = ttk.Button(uid_hdr_frame, text=t("gui.btn_uid_help"), command=self._show_uid_help)
         btn_uid_info.pack(side="right")
         uid_frame = ttk.Frame(content)
@@ -725,21 +725,21 @@ class SettingsWindow:
         # Keypad for PotPlayer
         pk_r1 = ttk.Frame(pot_frame)
         pk_r1.pack(pady=2)
-        ttk.Button(pk_r1, text=t("gui.rem_rw30"), width=13, command=lambda: send_pot_act("rw30")).pack(side="left", padx=3)
-        ttk.Button(pk_r1, text=t("gui.rem_play_pause"), width=16, command=lambda: send_pot_act("play_pause")).pack(side="left", padx=3)
-        ttk.Button(pk_r1, text=t("gui.rem_ff30"), width=13, command=lambda: send_pot_act("ff30")).pack(side="left", padx=3)
+        ttk.Button(pk_r1, text=t("gui.rem_rw30"), width=15, command=lambda: send_pot_act("rw30")).pack(side="left", padx=3)
+        ttk.Button(pk_r1, text=t("gui.rem_play_pause"), width=18, command=lambda: send_pot_act("play_pause")).pack(side="left", padx=3)
+        ttk.Button(pk_r1, text=t("gui.rem_ff30"), width=15, command=lambda: send_pot_act("ff30")).pack(side="left", padx=3)
 
         pk_r2 = ttk.Frame(pot_frame)
         pk_r2.pack(pady=2)
-        ttk.Button(pk_r2, text=t("gui.rem_voldn"), width=13, command=lambda: send_pot_act("voldn")).pack(side="left", padx=3)
-        ttk.Button(pk_r2, text=t("gui.rem_mute"), width=16, command=lambda: send_pot_act("mute")).pack(side="left", padx=3)
-        ttk.Button(pk_r2, text=t("gui.rem_volup"), width=13, command=lambda: send_pot_act("volup")).pack(side="left", padx=3)
+        ttk.Button(pk_r2, text=t("gui.rem_voldn"), width=15, command=lambda: send_pot_act("voldn")).pack(side="left", padx=3)
+        ttk.Button(pk_r2, text=t("gui.rem_mute"), width=18, command=lambda: send_pot_act("mute")).pack(side="left", padx=3)
+        ttk.Button(pk_r2, text=t("gui.rem_volup"), width=15, command=lambda: send_pot_act("volup")).pack(side="left", padx=3)
 
         pk_r3 = ttk.Frame(pot_frame)
         pk_r3.pack(pady=(1, 3))
-        ttk.Button(pk_r3, text=t("gui.rem_prev_ep"), width=13, command=lambda: send_pot_act("prev")).pack(side="left", padx=3)
-        ttk.Button(pk_r3, text=t("gui.rem_fullscreen"), width=16, command=lambda: send_pot_act("fullscreen")).pack(side="left", padx=3)
-        ttk.Button(pk_r3, text=t("gui.rem_next_ep"), width=13, command=lambda: send_pot_act("next")).pack(side="left", padx=3)
+        ttk.Button(pk_r3, text=t("gui.rem_prev_ep"), width=15, command=lambda: send_pot_act("prev")).pack(side="left", padx=3)
+        ttk.Button(pk_r3, text=t("gui.rem_fullscreen"), width=18, command=lambda: send_pot_act("fullscreen")).pack(side="left", padx=3)
+        ttk.Button(pk_r3, text=t("gui.rem_next_ep"), width=15, command=lambda: send_pot_act("next")).pack(side="left", padx=3)
 
         # --- Section 2: System Media (Music Mode) ---
         sys_frame = ttk.LabelFrame(container, text=t("gui.rem_sys_group"))
@@ -769,15 +769,15 @@ class SettingsWindow:
 
         sk_r1 = ttk.Frame(sys_frame)
         sk_r1.pack(pady=2)
-        ttk.Button(sk_r1, text=t("gui.rem_prev_track"), width=13, command=lambda: send_sys_act("prev")).pack(side="left", padx=3)
-        ttk.Button(sk_r1, text=t("gui.rem_play_pause"), width=16, command=lambda: send_sys_act("play_pause")).pack(side="left", padx=3)
-        ttk.Button(sk_r1, text=t("gui.rem_next_track"), width=13, command=lambda: send_sys_act("next")).pack(side="left", padx=3)
+        ttk.Button(sk_r1, text=t("gui.rem_prev_track"), width=15, command=lambda: send_sys_act("prev")).pack(side="left", padx=3)
+        ttk.Button(sk_r1, text=t("gui.rem_play_pause"), width=18, command=lambda: send_sys_act("play_pause")).pack(side="left", padx=3)
+        ttk.Button(sk_r1, text=t("gui.rem_next_track"), width=15, command=lambda: send_sys_act("next")).pack(side="left", padx=3)
 
         sk_r2 = ttk.Frame(sys_frame)
         sk_r2.pack(pady=(1, 3))
-        ttk.Button(sk_r2, text=t("gui.rem_voldn"), width=13, command=lambda: send_sys_act("voldn")).pack(side="left", padx=3)
-        ttk.Button(sk_r2, text=t("gui.rem_mute"), width=16, command=lambda: send_sys_act("mute")).pack(side="left", padx=3)
-        ttk.Button(sk_r2, text=t("gui.rem_volup"), width=13, command=lambda: send_sys_act("volup")).pack(side="left", padx=3)
+        ttk.Button(sk_r2, text=t("gui.rem_voldn"), width=15, command=lambda: send_sys_act("voldn")).pack(side="left", padx=3)
+        ttk.Button(sk_r2, text=t("gui.rem_mute"), width=18, command=lambda: send_sys_act("mute")).pack(side="left", padx=3)
+        ttk.Button(sk_r2, text=t("gui.rem_volup"), width=15, command=lambda: send_sys_act("volup")).pack(side="left", padx=3)
 
         def refresh_all_status():
             refresh_pot_status()

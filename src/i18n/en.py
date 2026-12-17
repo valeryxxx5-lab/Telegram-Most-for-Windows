@@ -257,7 +257,7 @@ STRINGS = {
     "cmd.chat": "🔀 Switch Conversation / Project",
     "cmd.status": "📊 Bridge Status & Diagnostics",
     "cmd.update": "🔄 Check for application updates",
-    "cmd.lang": "🌐 Switch Language (RU/EN/DE/UK)",
+    "cmd.lang": "🌐 Switch Language (RU/EN/DE/UK/ZH/ES)",
     "cmd.start": "🚀 Main Menu & Welcome",
 
     # --- Telegram UI: Keyboards, Commands, Prompts & Alerts ---

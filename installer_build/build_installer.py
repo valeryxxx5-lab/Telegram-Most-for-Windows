@@ -1,7 +1,7 @@
 """
 Inno Setup 6 Installer Build Automation for Telegram Most for Windows.
 Compiles dist/TelegramMost into a single standalone Setup.exe with
-user/admin privilege choice, destination directory picker, 4 languages,
+user/admin privilege choice, destination directory picker, 6 languages,
 built-in setup hints, autostart option, and Windows uninstaller.
 """
 
@@ -22,7 +22,7 @@ def _read_app_version(project_root: Path) -> str:
         m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.MULTILINE)
         if m:
             return m.group(1).strip()
-    return "1.4.5"
+    return "1.5.0"
 
 
 def _find_iscc() -> Optional[Path]:

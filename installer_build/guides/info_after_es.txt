@@ -1,0 +1,18 @@
+﻿¡Instalación de Telegram Most for Windows v1.5.0 completada! Guía de inicio rápido:
+
+1. Dónde encontrar el icono en la bandeja del sistema:
+   • Tras iniciarse, Telegram Most funciona silenciosamente en el área de notificaciones de Windows (revise el icono "^" junto al reloj): Amarillo = Conectando, Verde = Activo, Rojo = Requiere configuración.
+   • Haga clic derecho en el icono para abrir Ajustes, cambiar el idioma, abrir registros/outbox o buscar actualizaciones.
+
+2. Configuración inicial rápida:
+   • Abra «Panel de ajustes» (desde el icono de la bandeja o el acceso directo «Configuración de Telegram Most» en el menú Inicio).
+   • Pegue el Bot Token de @BotFather e ingrese su Allowed User ID (o use el botón «Vincular en 1 clic» para asociar su Telegram ID automáticamente).
+
+3. Cambio de idioma en vivo (RU / EN / DE / UK / ZH / ES):
+   • Cambie el idioma de la interfaz al instante en Windows y Telegram desde:
+     — La barra inferior de la ventana de Ajustes («🌐 Idioma»);
+     — El submenú en la bandeja del sistema («🌐 Idioma»);
+     — Directamente en Telegram mediante /lang o el botón «🌐 Idioma».
+
+4. Actualizador automático integrado (GitHub Releases):
+   • Las nuevas versiones se verifican mediante sumas SHA-256 y se instalan con respaldo y reversión automática conservando sus datos en %APPDATA%\TelegramMost.

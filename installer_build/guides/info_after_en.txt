@@ -1,18 +1,18 @@
-﻿Telegram Most for Windows v1.4.0 installation is complete! Quick-Start Hints:
-
-1. Finding the System Tray Icon:
-   • When launched, Telegram Most runs quietly in the Windows notification area (check the "^" hidden icons overflow near the clock): Yellow = Connecting, Green = Active, Red = Configuration required.
-   • Right-click the tray icon anytime to open Settings, switch languages, open logs/outbox, or check for updates.
-
-2. Fast First-Time Configuration:
-   • Open "Settings Panel" (from the tray icon or the Start Menu "Telegram Most Settings" shortcut).
-   • Paste your Bot Token from @BotFather and enter your Allowed User ID (or use the 1-Click Quick Pairing button to bind your Telegram ID automatically).
-
-3. Live Language Switching (RU / EN / DE / UK):
-   • Switch the interface language seamlessly at any time across Windows and Telegram:
-     — Settings Window bottom bar ("🌐 Language");
-     — System Tray submenu ("🌐 Language");
-     — Directly inside Telegram via /lang or the "🌐 Language" Reply Keyboard button.
-
-4. Built-In GitHub Auto-Updater:
-   • New releases are verified via SHA-256 checksums and installed cleanly with automatic rollback support while keeping your %APPDATA%\TelegramMost data untouched.
+﻿Telegram Most for Windows v1.5.0 installation is complete! Quick-Start Hints:
+
+1. Finding the System Tray Icon:
+   • When launched, Telegram Most runs quietly in the Windows notification area (check the "^" hidden icons overflow near the clock): Yellow = Connecting, Green = Active, Red = Configuration required.
+   • Right-click the tray icon anytime to open Settings, switch languages, open logs/outbox, or check for updates.
+
+2. Fast First-Time Configuration:
+   • Open "Settings Panel" (from the tray icon or the Start Menu "Telegram Most Settings" shortcut).
+   • Paste your Bot Token from @BotFather and enter your Allowed User ID (or use the 1-Click Quick Pairing button to bind your Telegram ID automatically).
+
+3. Live Language Switching (RU / EN / DE / UK / ZH / ES):
+   • Switch the interface language seamlessly at any time across Windows and Telegram:
+     — Settings Window bottom bar ("🌐 Language");
+     — System Tray submenu ("🌐 Language");
+     — Directly inside Telegram via /lang or the "🌐 Language" Reply Keyboard button.
+
+4. Built-In GitHub Auto-Updater:
+   • New releases are verified via SHA-256 checksums and installed cleanly with automatic rollback support while keeping your %APPDATA%\TelegramMost data untouched.

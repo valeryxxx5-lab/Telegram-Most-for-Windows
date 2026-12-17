@@ -1785,7 +1785,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             welcome = t(
                 "tg.welcome",
-                version="1.4.5",
+                version="1.5.0",
                 bridge_name=self.bridge_name,
                 user_id=user_id,
                 status=self.status.value,
@@ -1802,7 +1802,7 @@ class TelegramBridgeCore:
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             st = t(
                 "tg.status_text",
-                version="1.4.5",
+                version="1.5.0",
                 bridge_name=self.bridge_name,
                 status=self.status.value,
                 session_id=job_conversation_id or t("tg.session_unset"),

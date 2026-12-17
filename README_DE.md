@@ -1,12 +1,12 @@
-# 🌉 Telegram Most for Windows (v1.4.5)
+# 🌉 Telegram Most for Windows (v1.5.0)
 
-[English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md)
+[English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md) | [中文](README_ZH.md) | [Español](README_ES.md)
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Tests](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)
-![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK-blueviolet.svg)
+![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK%20%7C%20ZH%20%7C%20ES-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
 > **Telegram Most for Windows** ist ein autonomes System-Gateway für Windows, das die **Telegram Bot API**, einen **MTProto-Userbot** (Überwachung persönlicher Chats), eine geschützte lokale **REST- / MCP-API** für KI-Agenten und Skripte, eine Fernbedienung für **PotPlayer** und die lokale Medienbibliothek sowie einen integrierten **Auto-Updater über GitHub Releases** vereint.
@@ -51,15 +51,15 @@
 
 ---
 
-## 🚀 Hauptfunktionen (v1.4.5)
+## 🚀 Hauptfunktionen (v1.5.0)
 
-### 🌐 0. Vollständige Mehrsprachigkeit (RU / EN / DE / UK)
-* **4 Sprachen ab Werk:** Vollständige Lokalisierung für **🇷🇺 Russisch (`ru`)**, **🇬🇧 Englisch (`en`)**, **🇩🇪 Deutsch (`de`)** und **🇺🇦 Ukrainisch (`uk`)**.
+### 🌐 0. Vollständige Mehrsprachigkeit (RU / EN / DE / UK / ZH / ES)
+* **6 Sprachen ab Werk:** Vollständige Lokalisierung für **🇷🇺 Russisch (`ru`)**, **🇬🇧 Englisch (`en`)**, **🇩🇪 Deutsch (`de`)**, **🇺🇦 Ukrainisch (`uk`)**, **🇨🇳 Chinesisch (`zh`)** und **🇪🇸 Spanisch (`es`)**.
 * **Sofortiges Umschalten von jedem Einstiegspunkt aus:**
   * **Windows-Einstellungsfenster** (Auswahlfeld `🌐 Sprache` in der unteren Leiste);
   * **Windows-System-Tray** (Untermenü `🌐 Sprache` mit direkter Aktualisierung aller Einträge);
   * **Telegram-Bot** (Befehl `/lang`, Reply-Tastatur-Taste `🌐 Sprache` oder die Schaltfläche innerhalb von `/status`).
-* **Synchronisierung aller Bereiche:** Ein Sprachwechsel aktualisiert sofort die Bot-Befehle (`/setMyCommands`), Reply- und Inline-Tastaturen, PotPlayer-/Musik-Fernbedienungen, die Medienbibliothek, Update-Hinweise, Tray-Tooltips sowie die Standardsprache der Spracherkennung STT (`ru-RU` / `en-US` / `de-DE` / `uk-UA`) und wird als `ui_language` in `settings.json` gespeichert.
+* **Synchronisierung aller Bereiche:** Ein Sprachwechsel aktualisiert sofort die Bot-Befehle (`/setMyCommands`), Reply- und Inline-Tastaturen, PotPlayer-/Musik-Fernbedienungen, die Medienbibliothek, Update-Hinweise, Tray-Tooltips sowie die Standardsprache der Spracherkennung STT (`ru-RU` / `en-US` / `de-DE` / `uk-UA` / `zh-CN` / `es-ES`) und wird als `ui_language` in `settings.json` gespeichert.
 
 ### 🤖 1. Zweistufige Telegram-Architektur (Bot API + MTProto-Userbot)
 * **Bestätigte Entwurfszustellung:** Antwortentwürfe werden erst nach echter MTProto-Zustellbestätigung gelöscht (`12s`-Timeout + `in_flight`-Doppelklickschutz). Bei Netzwerkfehlern oder einem `TokenBucket`-Limit bleibt der Entwurf samt Fehlerursache für einen erneuten 1-Klick-Versuch erhalten.
@@ -95,12 +95,12 @@
 ## 📦 Schnellstart
 
 ### Option 1: Standard-Windows-Installationsprogramm (empfohlen)
-1. Laden Sie **`Telegram_Most_v1.4.5_Setup.exe`** von der Seite [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter.
-2. Starten Sie den Assistenten: Wählen Sie die Einrichtungssprache (`RU / EN / DE / UK`), den Installationsmodus (**Nur für aktuellen Benutzer** ohne Admin-Rechte oder **Für alle Benutzer**), den Zielordner, Verknüpfungen sowie die Autostart-Option (standardmäßig wird der verzögerte Start 5 Minuten nach der Anmeldung empfohlen).
+1. Laden Sie **`Telegram_Most_v1.5.0_Setup.exe`** von der Seite [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter.
+2. Starten Sie den Assistenten: Wählen Sie die Einrichtungssprache (`RU / EN / DE / UK / ZH / ES`), den Installationsmodus (**Nur für aktuellen Benutzer** ohne Admin-Rechte oder **Für alle Benutzer**), den Zielordner, Verknüpfungen sowie die Autostart-Option (standardmäßig wird der verzögerte Start 5 Minuten nach der Anmeldung empfohlen).
 3. Im Assistenten selbst sind eine Vorbereitungscheckliste vor der Installation sowie Tipps für den ersten Start integriert.
 
 ### Option 2: Portable ZIP-Version (ohne Installation)
-1. Laden Sie **`Telegram_Most_v1.4.5_Portable_Release.zip`** von [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter *(dasselbe Archiv nutzt auch der integrierte Auto-Updater)*.
+1. Laden Sie **`Telegram_Most_v1.5.0_Portable_Release.zip`** von [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) herunter *(dasselbe Archiv nutzt auch der integrierte Auto-Updater)*.
 2. Entpacken Sie das Archiv in einen beliebigen Ordner (z. B. `D:\Programs\TelegramMost`).
 3. Starten Sie **`start_now.vbs`** (oder `TelegramMost.exe --minimized`), um die Anwendung lautlos im System-Tray zu öffnen.
 4. *(Optional)* Für einen verzögerten Start nach der Windows-Anmeldung legen Sie eine Verknüpfung zu **`delayed_autostart.vbs`** im Autostart-Ordner (`Win + R` → `shell:startup`) ab.
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *(Falls auf dem System ein lokaler HTTP-Proxy aktiv ist, setzen Sie `NO_PROXY=127.0.0.1,localhost` für lokale Loopback-Tests.)*
 
-Aktuelles Testergebnis für **v1.4.5**: **`325 passed, 2 skipped`** (0 Fehler).
+Aktuelles Testergebnis für **v1.5.0**: **`325 passed, 2 skipped`** (0 Fehler).
 
 ---
 

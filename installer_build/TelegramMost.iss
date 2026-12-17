@@ -3,7 +3,7 @@
 ; destination directory picker, built-in setup hints, 3-way autostart choice, and clean uninstaller.
 
 #ifndef AppVersion
-  #define AppVersion "1.4.5"
+  #define AppVersion "1.5.0"
 #endif
 
 #ifndef SourceDir
@@ -49,6 +49,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "guides\lice
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"; LicenseFile: "guides\license_ru.txt"; InfoBeforeFile: "guides\info_before_ru.txt"; InfoAfterFile: "guides\info_after_ru.txt"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"; LicenseFile: "guides\license_de.txt"; InfoBeforeFile: "guides\info_before_de.txt"; InfoAfterFile: "guides\info_after_de.txt"
 Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"; LicenseFile: "guides\license_uk.txt"; InfoBeforeFile: "guides\info_before_uk.txt"; InfoAfterFile: "guides\info_after_uk.txt"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"; LicenseFile: "guides\license_es.txt"; InfoBeforeFile: "guides\info_before_es.txt"; InfoAfterFile: "guides\info_after_es.txt"
+Name: "chinese"; MessagesFile: "languages\ChineseSimplified.isl"; LicenseFile: "guides\license_zh.txt"; InfoBeforeFile: "guides\info_before_zh.txt"; InfoAfterFile: "guides\info_after_zh.txt"
 
 [CustomMessages]
 russian.TaskDesktop=Создать ярлык на рабочем столе
@@ -98,6 +100,30 @@ ukrainian.UninstallShortcut=Видалити Telegram Most
 ukrainian.AppRunningInstallPrompt=Програма Telegram Most for Windows зараз запущена в системному треї.%n%nЗакрити програму автоматично та продовжити встановлення?
 ukrainian.AppRunningUninstallPrompt=Програма Telegram Most for Windows зараз запущена в системному треї.%n%nЗакрити програму автоматично та продовжити видалення?
 ukrainian.RemoveUserDataPrompt=Видалити також збережені налаштування, токени та сесії Telegram (%APPDATA%\TelegramMost)?%n%nНатисніть «Ні», щоб зберегти ваші дані для майбутніх встановлень.
+
+spanish.TaskDesktop=Crear un acceso directo en el escritorio
+spanish.AutostartGroup=Inicio automático con Windows:
+spanish.TaskAutostartDelayed=Inicio automático diferido (5 min tras iniciar sesión, recomendado)
+spanish.TaskAutostartImmediate=Inicio automático estándar al iniciar Windows
+spanish.TaskAutostartNone=Sin inicio automático (iniciar manualmente)
+spanish.LaunchApp=Iniciar Telegram Most ahora (en la bandeja del sistema)
+spanish.SettingsShortcut=Configuración de Telegram Most
+spanish.UninstallShortcut=Desinstalar Telegram Most
+spanish.AppRunningInstallPrompt=Telegram Most for Windows se está ejecutando actualmente en la bandeja del sistema.%n%n¿Desea cerrar el programa automáticamente y continuar con la instalación?
+spanish.AppRunningUninstallPrompt=Telegram Most for Windows se está ejecutando actualmente en la bandeja del sistema.%n%n¿Desea cerrar el programa automáticamente y continuar con la desinstalación?
+spanish.RemoveUserDataPrompt=¿Desea eliminar también la configuración guardada, tokens y sesiones de Telegram (%APPDATA%\TelegramMost)?%n%nHaga clic en «No» para conservar sus datos para futuras instalaciones.
+
+chinese.TaskDesktop=创建桌面快捷方式
+chinese.AutostartGroup=随 Windows 自动启动：
+chinese.TaskAutostartDelayed=延迟自动启动（登录后 5 分钟，推荐）
+chinese.TaskAutostartImmediate=常规自动启动（登录 Windows 时立即启动）
+chinese.TaskAutostartNone=不自动启动（手动启动）
+chinese.LaunchApp=立即启动 Telegram Most（最小化到系统托盘）
+chinese.SettingsShortcut=Telegram Most 设置
+chinese.UninstallShortcut=卸载 Telegram Most
+chinese.AppRunningInstallPrompt=Telegram Most for Windows 当前正在系统托盘中运行。%n%n是否自动关闭该程序并继续安装？
+chinese.AppRunningUninstallPrompt=Telegram Most for Windows 当前正在系统托盘中运行。%n%n是否自动关闭该程序并继续卸载？
+chinese.RemoveUserDataPrompt=是否同时删除已保存的设置、令牌和 Telegram 会话文件（%APPDATA%\TelegramMost）？%n%n单击“否”以保留您的个人数据供今后安装使用。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:TaskDesktop}"; GroupDescription: "{cm:AdditionalIcons}"

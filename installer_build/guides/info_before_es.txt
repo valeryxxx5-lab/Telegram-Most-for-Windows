@@ -1,0 +1,16 @@
+﻿¡Bienvenido al asistente de instalación de Telegram Most for Windows v1.5.0!
+
+Telegram Most for Windows es una pasarela autónoma del sistema para Windows 10/11 que conecta Telegram Bot API, MTProto Userbot, una pasarela local REST/MCP fail-closed (127.0.0.1), controles remotos para PotPlayer / reproductores del sistema y un explorador de videoteca local.
+
+Antes de instalar:
+
+1. Permisos de instalación y carpeta de destino:
+   • Puede instalar «Solo para el usuario actual» (sin privilegios de administrador) o «Para todos los usuarios» (con elevación UAC de administrador).
+   • Puede elegir cualquier carpeta de destino. Toda su configuración personal, tokens cifrados y sesiones de Telegram se guardan por separado en %APPDATA%\TelegramMost y se conservan al actualizar.
+
+2. Lista rápida de preparación (3 pasos):
+   [1] Bot Token — Cree un bot y copie su token desde @BotFather en Telegram.
+   [2] Allowed User ID — Obtenga su ID numérico de Telegram mediante @userinfobot (el acceso desde cualquier otro ID se bloquea estrictamente por defecto).
+   [3] Sesión MTProto (Opcional) — Obtenga API_ID y API_HASH en my.telegram.org si desea supervisar chats personales y usar reacciones nativas.
+
+Haga clic en Siguiente para elegir la carpeta de destino y las opciones de instalación.

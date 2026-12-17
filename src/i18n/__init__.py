@@ -1,6 +1,6 @@
 """
-Internationalization (i18n) package for Telegram Most for Windows (v1.4.0).
-Supports Russian (ru), English (en), German (de), and Ukrainian (uk) across:
+Internationalization (i18n) package for Telegram Most for Windows (v1.5.0).
+Supports Russian (ru), English (en), German (de), Ukrainian (uk), Chinese Simplified (zh), and Spanish (es) across:
 - Desktop Settings GUI and Windows System Tray
 - Telegram Bot Commands (/setMyCommands), Reply Keyboards, Inline Menus & Dialogs
 - Media Library, PotPlayer & System Media Remotes, Auto-Updater & Watcher alerts
@@ -14,17 +14,21 @@ from .ru import STRINGS as _RU
 from .en import STRINGS as _EN
 from .de import STRINGS as _DE
 from .uk import STRINGS as _UK
+from .zh import STRINGS as _ZH
+from .es import STRINGS as _ES
 
 logger = logging.getLogger("TelegramMost.i18n")
 
 DEFAULT_LANGUAGE = "ru"
-LANGUAGE_CODES = ("ru", "en", "de", "uk")
+LANGUAGE_CODES = ("ru", "en", "de", "uk", "zh", "es")
 
 SUPPORTED_LANGUAGES: Dict[str, str] = {
     "ru": "🇷🇺 Русский",
     "en": "🇬🇧 English",
     "de": "🇩🇪 Deutsch",
     "uk": "🇺🇦 Українська",
+    "zh": "🇨🇳 中文",
+    "es": "🇪🇸 Español",
 }
 
 STT_LANGUAGE_MAP: Dict[str, str] = {
@@ -32,6 +36,8 @@ STT_LANGUAGE_MAP: Dict[str, str] = {
     "en": "en-US",
     "de": "de-DE",
     "uk": "uk-UA",
+    "zh": "zh-CN",
+    "es": "es-ES",
 }
 
 TTS_VOICE_MAP: Dict[str, str] = {
@@ -39,6 +45,8 @@ TTS_VOICE_MAP: Dict[str, str] = {
     "en": "en-US-GuyNeural",
     "de": "de-DE-ConradNeural",
     "uk": "uk-UA-OstapNeural",
+    "zh": "zh-CN-YunxiNeural",
+    "es": "es-ES-AlvaroNeural",
 }
 
 LOCALES: Dict[str, Dict[str, str]] = {
@@ -46,6 +54,8 @@ LOCALES: Dict[str, Dict[str, str]] = {
     "en": _EN,
     "de": _DE,
     "uk": _UK,
+    "zh": _ZH,
+    "es": _ES,
 }
 
 _lock = threading.RLock()
@@ -60,6 +70,8 @@ def normalize_language(lang: Optional[str]) -> str:
     code = str(lang).strip().lower().replace("_", "-").split("-", 1)[0]
     if code == "ua":
         code = "uk"
+    elif code == "cn":
+        code = "zh"
     if code in LOCALES:
         return code
     return DEFAULT_LANGUAGE

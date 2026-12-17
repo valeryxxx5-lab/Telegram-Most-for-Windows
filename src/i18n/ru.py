@@ -259,7 +259,7 @@ STRINGS = {
     "cmd.chat": "🔀 Выбрать диалог / сменить проект",
     "cmd.status": "📊 Диагностика и статус моста",
     "cmd.update": "🔄 Проверить обновления программы",
-    "cmd.lang": "🌐 Выбрать язык интерфейса (RU/EN/DE/UK)",
+    "cmd.lang": "🌐 Выбрать язык интерфейса (RU/EN/DE/UK/ZH/ES)",
     "cmd.start": "🚀 Главное меню и приветствие",
 
     # --- Telegram UI: Keyboards, Commands, Prompts & Alerts ---
