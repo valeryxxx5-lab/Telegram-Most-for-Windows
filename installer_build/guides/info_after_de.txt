@@ -1,4 +1,4 @@
-﻿Die Installation von Telegram Most for Windows v1.5.0 ist abgeschlossen! Kurzanleitung:
+﻿Die Installation von Telegram Most for Windows v1.6.0 ist abgeschlossen! Kurzanleitung:
 
 1. Symbol im Windows-Infobereich (System Tray):
    • Nach dem Start erscheint neben der Uhr (ggf. unter „^“) ein Statussymbol: Gelb = Verbindungsaufbau, Grün = Aktiv, Rot = Einrichtung erforderlich.

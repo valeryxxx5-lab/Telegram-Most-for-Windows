@@ -1,4 +1,4 @@
-﻿Welcome to the Telegram Most for Windows v1.5.0 Setup Wizard!
+﻿Welcome to the Telegram Most for Windows v1.6.0 Setup Wizard!
 
 Telegram Most for Windows is an autonomous Windows 10/11 system gateway bridging Telegram Bot API, MTProto Userbot, a fail-closed loopback REST/MCP gateway (127.0.0.1), PotPlayer / system media remote controls, and a local media library explorer.
 

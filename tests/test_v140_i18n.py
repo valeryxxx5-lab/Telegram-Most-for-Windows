@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+from src.services.updater import __version__ as APP_VERSION
+
 from src.i18n import (
     DEFAULT_LANGUAGE,
     LANGUAGE_CODES,
@@ -285,7 +287,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         markup = self.bridge.send_telegram_message.call_args.kwargs["reply_markup"]
         self.assertIn("Выбор языка", text_sent)
         flat_cb = [btn["callback_data"] for row in markup["inline_keyboard"] for btn in row]
-        self.assertEqual(flat_cb, ["lang:ru", "lang:en", "lang:de", "lang:uk", "lang:zh", "lang:es"])
+        self.assertEqual(flat_cb, ["lang:ru", "lang:en", "lang:de", "lang:uk", "lang:zh", "lang:es", "hm_close"])
 
         # 2. Unauthorized callback must be blocked at both process_update (Silent Drop) and handle_callback_query (Fail-Closed)
         unauth_update = self._cb_update("lang:en", user_id=999999999, chat_id=999999999)
@@ -339,7 +341,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/status"))
         de_status = self.bridge.send_telegram_message.call_args.args[1]
-        self.assertIn("Telegram Most Diagnose v1.5.0", de_status)
+        self.assertIn(f"Telegram Most Diagnose v{APP_VERSION}", de_status)
 
         # 6. Switch to Ukrainian via callback, check /start & dialog reply button routing
         await self.bridge.process_update(self._cb_update("lang:uk"))
@@ -352,7 +354,9 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("💬 Діалог: Test ▾"))
         self.bridge.forward_to_agent.assert_not_awaited()
-        self.assertEqual(self.bridge.send_telegram_message.call_args.args[1], "Оберіть активний чат:")
+        chat_header = self.bridge.send_telegram_message.call_args.args[1]
+        self.assertIn("оберіть активний чат:", chat_header.lower())
+        self.assertIn("Antigravity", chat_header)
 
         # 7. Switch to Simplified Chinese via callback, check /status & /start
         await self.bridge.process_update(self._cb_update("lang:zh"))
@@ -360,7 +364,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/status"))
         zh_status = self.bridge.send_telegram_message.call_args.args[1]
-        self.assertIn("Telegram Most 诊断信息 v1.5.0", zh_status)
+        self.assertIn(f"Telegram Most 诊断信息 v{APP_VERSION}", zh_status)
 
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/start"))
@@ -373,7 +377,7 @@ class TestBridgeCoreI18nAsync(unittest.IsolatedAsyncioTestCase):
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/status"))
         es_status = self.bridge.send_telegram_message.call_args.args[1]
-        self.assertIn("Diagnóstico de Telegram Most v1.5.0", es_status)
+        self.assertIn(f"Diagnóstico de Telegram Most v{APP_VERSION}", es_status)
 
         self.bridge.send_telegram_message.reset_mock()
         await self.bridge.process_update(self._msg_update("/start"))

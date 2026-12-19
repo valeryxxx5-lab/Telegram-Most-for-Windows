@@ -9,13 +9,13 @@ STRINGS = {
     "tray.check_updates": "🔄 检查更新",
     "tray.language": "🌐 语言",
     "tray.exit": "❌ 退出",
-    "tray.init_tooltip": "Telegram Most (正在初始化...)",
+    "tray.init_tooltip": "Telegram Most (正在初始化…)",
     "tray.started_title": "Telegram Most 已启动",
     "tray.started_body": "程序正在 Windows 系统托盘后台运行",
     "tray.no_bridges": "暂无活动桥接",
     "tray.all_active": "所有桥接运行正常",
     "tray.status_error_prefix": "错误：",
-    "tray.connecting": "正在连接...",
+    "tray.connecting": "正在连接…",
     "tray.update_notify_title": "Telegram Most — 发现更新",
     "tray.update_notify_body": "发现新版本 v{version}",
     "tray.up_to_date_body": "当前已是最新版本 (v{version})",
@@ -23,7 +23,7 @@ STRINGS = {
     # --- Settings GUI: Window & Tabs & Bottom Bar ---
     "gui.window_title": "Telegram Most v{version} — 设置",
     "gui.save_apply": "💾 保存并应用",
-    "gui.checking": "⏳ 正在检查...",
+    "gui.checking": "⏳ 正在检查…",
     "gui.hide_to_tray": "最小化到托盘",
     "gui.language_label": "🌐 语言：",
     "gui.tab_settings": " ⚙️ 桥接设置 ",
@@ -42,7 +42,7 @@ STRINGS = {
     "gui.btn_token_help": "❓ 如何获取 Token？",
     "gui.show": "显示",
     "gui.btn_test_token": "🔍 验证 Token",
-    "gui.token_checking": "⏳ 正在通过 Telegram API 验证 Token...",
+    "gui.token_checking": "⏳ 正在通过 Telegram API 验证 Token…",
     "gui.bridge_enabled": "启用此桥接",
     "gui.bridge_name": "桥接名称：",
     "gui.uid_label": "允许的用户 ID：",
@@ -62,14 +62,14 @@ STRINGS = {
     "gui.upd_auto_check": "自动检查更新（每 24 小时）",
     "gui.upd_check_now": "🔍 立即检查",
     "gui.upd_status_idle": "状态：请点击“立即检查”",
-    "gui.upd_status_checking": "⏳ 正在检查 GitHub 更新...",
+    "gui.upd_status_checking": "⏳ 正在检查 GitHub 更新…",
     "gui.upd_status_found": "🚀 发现新版本 v{version}！",
     "gui.upd_status_latest": "✅ 您当前运行的是最新版本",
     "gui.upd_status_inactive": "⚠️ 更新服务未激活",
     "gui.upd_status_error": "⚠️ 错误：{error}",
     "gui.upd_install_now": "⬇️ 安装 v{version}",
-    "gui.upd_downloading": "⏳ 正在下载 v{version} ({pct}%)...",
-    "gui.upd_applying": "🔄 正在安装 v{version} 并重启...",
+    "gui.upd_downloading": "⏳ 正在下载 v{version} ({pct}%)…",
+    "gui.upd_applying": "🔄 正在安装 v{version} 并重启…",
 
     # --- Settings GUI: Gateway Tab ---
     "gui.gw_header": "本地 REST 网关与 MCP Proxy",
@@ -105,7 +105,7 @@ STRINGS = {
     "gui.rem_sub": "双模式控制：Daum PotPlayer 视频播放器与系统音频播放器 (Spotify、YouTube、Yandex Music)。",
     "gui.rem_pot_group": " 🎬 Daum PotPlayer（影院模式）",
     "gui.rem_status": "状态：",
-    "gui.rem_checking": "  正在检测...",
+    "gui.rem_checking": "  正在检测…",
     "gui.rem_file": "文件：",
     "gui.rem_pot_running": "  🟢 PotPlayer 正在运行",
     "gui.rem_pot_active_empty": "已启动（未打开文件）",
@@ -142,7 +142,7 @@ STRINGS = {
     "gui.ml_header": "📁 媒体库（电影与剧集）",
     "gui.ml_sub": "用于扫描本地视频文件的目录。支持通过 Telegram (/movies) 一键播放。",
     "gui.ml_dirs_group": " 已添加的媒体文件夹 ",
-    "gui.ml_btn_add": "➕ 添加文件夹...",
+    "gui.ml_btn_add": "➕ 添加文件夹…",
     "gui.ml_btn_remove": "🗑️ 移除文件夹",
     "gui.ml_btn_reset": "🔄 恢复默认",
     "gui.ml_choose_dir": "选择电影/剧集文件夹",
@@ -274,14 +274,17 @@ STRINGS = {
     "tg.session_autodiscover": "自动发现",
     "tg.session_unset": "未设置",
     "tg.status_text": (
-        "📊 **Telegram Most 诊断信息 v{version}**\n"
-        "• 桥接：**{bridge_name}**\n"
-        "• 连接状态：`{status}`\n"
-        "• 会话 UUID：`{session_id}`\n"
-        "• REST/MCP 网关：`127.0.0.1:{port}`（运行中）\n"
-        "• 语音回复：`{voice_state}`\n"
-        "• 界面语言：`{lang_name}`\n"
-        "• Outbox 队列：`{outbox_dir}`\n"
+        "📊 Telegram Most 诊断信息 v{version}\n"
+        "• 智能体：{agent}\n"
+        "• 对话：{chat_title}\n"
+        "{model_line}"
+        "──────────\n"
+        "• 连接状态：{status}\n"
+        "• 会话 UUID：{session_id}\n"
+        "• REST/MCP 网关：127.0.0.1:{port}（运行中）\n"
+        "• 语音回复：{voice_state}\n"
+        "• 界面语言：{lang_name}\n"
+        "• Outbox 队列：{outbox_dir}\n"
     ),
     "tg.voice_on": "已开启",
     "tg.voice_off": "已关闭",
@@ -291,9 +294,9 @@ STRINGS = {
     "tg.pair_success": "✅ 配对成功！\n您的 Telegram ID (`{user_id}`) 已绑定到 **{bridge_name}**。\n您现在可以直接在此控制 AI 助手。",
     "tg.pair_already": "ℹ️ 您的 Telegram ID (`{user_id}`) 已获得授权。",
     "tg.pair_invalid": "❌ 配对口令无效或已过期（有效期 120 秒）。请在电脑设置中重新生成。",
-    "tg.status_connecting": "正在启动服务...",
+    "tg.status_connecting": "正在启动服务…",
     "tg.status_stopped": "服务已停止。",
-    "tg.status_wait_pair": "正在等待 /start pair_<token> 指令...",
+    "tg.status_wait_pair": "正在等待 /start pair_<token> 指令…",
 
     # --- Watch Menu & Flow ---
     "tg.watch_menu_title": "聊天监控菜单：",
@@ -309,7 +312,7 @@ STRINGS = {
         "• `物流, 装货, 合同, 仓库`\n\n"
         "点击下方按钮可取消："
     ),
-    "tg.watch_await_input_toast": "正在等待输入...",
+    "tg.watch_await_input_toast": "正在等待输入…",
     "tg.watch_btn_cancel": "◀️ 取消",
     "tg.watch_btn_back": "◀️ 返回菜单",
     "tg.watch_btn_add": "➕ 添加聊天",
@@ -337,14 +340,14 @@ STRINGS = {
     "tg.draft_bad_btn_format": "按钮格式无效",
     "tg.draft_bad_idx": "选项索引无效",
     "tg.draft_not_found": "草稿不存在或已发送",
-    "tg.draft_in_flight": "⏳ 正在发送中，请稍候...",
+    "tg.draft_in_flight": "⏳ 正在发送中，请稍候…",
     "tg.draft_opt_not_found": "未找到该选项",
     "tg.draft_watcher_inactive": "错误：监控器未激活",
     "tg.draft_self_target_toast": "🛑 已拦截：无效的接收人",
     "tg.draft_self_target_msg": "🛑 **发送已拦截 (Anti-Self-Target)：** 接收人为空或与当前账号本人一致，草稿已保留。",
-    "tg.draft_react_sending": "⏳ 正在添加回应 {emoji}...",
-    "tg.draft_opt_sending": "⏳ 正在发送方案 {num}...",
-    "tg.draft_msg_sending": "⏳ 正在发送消息...",
+    "tg.draft_react_sending": "⏳ 正在添加回应 {emoji}…",
+    "tg.draft_opt_sending": "⏳ 正在发送方案 {num}…",
+    "tg.draft_msg_sending": "⏳ 正在发送消息…",
     "tg.draft_react_done": "✅ 已在 {target} 的消息上添加回应 {emoji}。",
     "tg.draft_opt_done": "✅ 已将方案 {num} 发送给 {target}：\n> {text}",
     "tg.draft_msg_done": "✅ 消息已发送给 {target}！",
@@ -391,7 +394,7 @@ STRINGS = {
     # --- HITL & Incoming Media ---
     "tg.hitl_default_prompt": "需要确认操作",
     "tg.hitl_action": "⚙️ **操作：** `{action}`\n\n",
-    "tg.hitl_request": "🛡️ **操作确认请求 (Human-in-the-Loop)**\n\n{action_header}📝 **说明：**\n{prompt}\n\n⏳ _正在等待用户确认 ({timeout}s)..._",
+    "tg.hitl_request": "🛡️ **操作确认请求 (Human-in-the-Loop)**\n\n{action_header}📝 **说明：**\n{prompt}\n\n⏳ _正在等待用户确认 ({timeout}s)…_",
     "tg.hitl_btn_allow": "✅ 允许",
     "tg.hitl_btn_deny": "❌ 拒绝",
     "tg.hitl_verdict_allow": "✅ **用户已批准**",
@@ -485,7 +488,7 @@ STRINGS = {
     "remote.sys_cmd_prev": "⏮️ 上一曲",
     "remote.err_not_running": "⚠️ PotPlayer 未运行",
     "remote.err_win_only": "⚠️ 仅支持 Windows 系统",
-    "remote.msg_closing": "🛑 正在关闭 PotPlayer...",
+    "remote.msg_closing": "🛑 正在关闭 PotPlayer…",
     "remote.err_close_fail": "⚠️ 关闭 PotPlayer 失败",
     "remote.err_unknown_cmd": "未知指令：{action}",
     "remote.err_send_cmd": "⚠️ 发送指令出错",
@@ -493,7 +496,7 @@ STRINGS = {
     "remote.err_bad_ext": "⚠️ 不支持的文件格式：{ext}",
     "remote.err_exe_not_found": "⚠️ 未找到 PotPlayer.exe",
     "remote.msg_started_file": "▶️ 已启动：{name}",
-    "remote.msg_launching": "🚀 正在启动 PotPlayer...",
+    "remote.msg_launching": "🚀 正在启动 PotPlayer…",
     "remote.err_launch": "启动失败：{error}",
     "remote.err_key": "⚠️ 发送媒体按键失败：{error}",
 
@@ -535,7 +538,7 @@ STRINGS = {
     "updater.tg_notify": "🚀 **发现新版本 Telegram Most v{version}！**\n*更新内容：*\n{notes}\n\n🔒 将自动校验发布包的 SHA-256 校验和。",
     "updater.btn_apply": "⬇️ 下载并更新",
     "updater.btn_later": "❌ 稍后提醒",
-    "updater.checking_toast": "正在检查 GitHub 更新...",
+    "updater.checking_toast": "正在检查 GitHub 更新…",
     "updater.up_to_date_msg": "✅ 您已使用最新版本 (**v{version}**)。",
     "tray.upd_confirm_title": "发现 Telegram Most 更新",
     "tray.upd_confirm_body": "发现新版 Telegram Most (v{version})。\n\n是否立即下载并安装？",
@@ -544,11 +547,11 @@ STRINGS = {
     "updater.not_init": "⚠️ 更新服务尚未初始化。",
     "updater.later_toast": "已推迟 v{version} 的更新提醒。",
     "updater.later_msg": "⏸ 已推迟更新至 **v{version}**。您随时可在“状态”菜单中发起更新。",
-    "updater.downloading_toast": "开始下载 v{version}...",
-    "updater.downloading_msg": "⏳ **正在下载 Telegram Most v{version}...**\n正在验证 SHA-256 校验和。",
+    "updater.downloading_toast": "开始下载 v{version}…",
+    "updater.downloading_msg": "⏳ **正在下载 Telegram Most v{version}…**\n正在验证 SHA-256 校验和。",
     "updater.inactive": "⚠️ 更新服务未激活。",
     "updater.no_metadata": "⚠️ 无法获取发布版本元数据。",
-    "updater.ready_applying": "✅ 安装包 **v{version}** 已下载并通过 SHA-256 校验。\n🔄 正在平滑停止桥接并应用更新（约 5–10 秒）...",
+    "updater.ready_applying": "✅ 安装包 **v{version}** 已下载并通过 SHA-256 校验。\n🔄 正在平滑停止桥接并应用更新（约 5–10 秒）…",
     "updater.error_msg": "❌ **更新出错：** {error}",
 
     # --- UserbotWatcher Errors ---
@@ -559,4 +562,49 @@ STRINGS = {
     "watcher.err_self_reaction": "已拦截对本人消息添加回应的尝试 (Anti-Self-Target)。",
     "watcher.err_self_message": "已拦截发送至收藏夹 / 账号本人的消息 (Anti-Self-Target)。",
     "watcher.err_flood_wait": "触发 Telegram FloodWait 限流（需等待 {seconds} 秒）。",
+
+    # --- Hermes Agent Backend (v1.5.1+) ---
+    "gui.bridge_backend": "智能体后端：",
+    "gui.hermes_profile": "Hermes 配置集：",
+    "cmd.profile": "👤 Hermes 配置集",
+    "cmd.model": "🧠 Hermes 模型",
+    "cmd.kb": "⌨️ 显示/隐藏键盘",
+    "tg.hermes_new_chat": "新对话",
+    "tg.hermes_new_chat_btn": "➕ 新建 Hermes 对话",
+    "tg.hermes_new_chat_msg": "✨ 已开启 Hermes 新对话模式。您的下一条消息将创建全新的会话。",
+    "tg.hermes_err": "⚠️ Hermes 出错：{error}",
+    "tg.hermes_profile_btn": "👤 配置集: {profile}",
+    "tg.hermes_model_btn": "🧠 模型",
+    "tg.hermes_profile_menu": "👤 **选择 Hermes 配置集**\n当前配置集：`{profile}`\n\n请选择：",
+    "tg.hermes_profile_switched": "✅ Hermes 配置集已切换为 `{profile}`。\n请在下方选择该配置集的对话：",
+    "tg.hermes_model_loading": "⏳ 正在加载 Hermes 模型目录 (`{profile}`)…",
+    "tg.hermes_model_providers_title": "🧠 **Hermes 模型设置 ({profile})**\n当前模型：`{model}`\n提供方：`{provider}`\n\n请选择提供方：",
+    "tg.hermes_model_list_title": "🧠 **{provider} 模型列表** ({profile})\n当前：`{model}`\n\n请选择模型：",
+    "tg.hermes_model_switched": "✅ 已更新配置集 `{profile}` 的模型：\n• 提供方：`{provider}`\n• 模型：`{model}`\n*(已同步写入 Hermes config.yaml)*",
+    "tg.hermes_only_cmd": "ℹ️ 此命令仅适用于使用 Hermes 后端的桥接。",
+    "tg.watch_antigravity_only": "ℹ️ 私聊监控（/watch）仅在 Antigravity 话题中可用。",
+    "tg.btn_close": "✖️ 关闭",
+    "tg.panel_closed": "✖️ 面板已关闭。",
+    "tg.kb_hide": "🔽 隐藏",
+    "tg.kb_hidden_msg": "🔽 底部键盘已隐藏。所有命令仍可在左下角“菜单”中使用，或发送 /kb 重新显示。",
+    "tg.kb_shown_msg": "⌨️ 底部键盘已显示。",
+    "tg.btn_toggle_kb_show": "⌨️ 显示底部键盘",
+    "tg.btn_toggle_kb_hide": "🔽 隐藏底部键盘",
+    "tg.status_hermes_block": "• Hermes 配置集：`{profile}`\n• 当前模型：`{model}` (`{provider}`)\n",
+    "tg.status_agent_hermes": "🤖 Hermes（配置：{profile}）",
+    "tg.status_agent_antigravity": "⚡ Antigravity",
+    "tg.status_model_line": "• 模型：{model}（{provider}）\n",
+    "tg.chat_choose_scoped": "{agent} — 请选择活动对话：",
+    "cmd.topics": "🧵 代理话题（统一机器人）",
+    "tg.btn_topics": "🧵 代理话题",
+    "tg.topics_menu_title": "🧵 **Telegram 话题（单机器人多代理）**\n{route_info}\n\n每个话题都会为其绑定的代理与配置集保留独立对话历史。",
+    "tg.topics_auto_btn": "✨ 自动创建话题 (Antigravity + Hermes)",
+    "tg.topics_bind_ag_btn": "⚡ 将此话题绑定到 Antigravity",
+    "tg.topics_bind_hermes_btn": "🤖 绑定到 Hermes ({profile})",
+    "tg.topics_created_ok": "✅ **已在机器人聊天中创建话题：**\n{list}\n\n打开任意话题直接发送消息，不同代理的回复将完全隔离。",
+    "tg.topics_need_botfather": "⚠️ **Telegram 拒绝创建话题：** `{error}`\n\n请先为该机器人启用话题模式：\n1. 打开 **@BotFather** 并点击左下角蓝色 **Open** 按钮（BotFather 小程序）。\n2. 选择此机器人 → **Bot Settings** → 开启 **Threaded Mode**。\n3. 再次点击自动创建话题。",
+    "tg.topics_bound_ok": "✅ 当前话题已绑定至：`{target}`。",
+    "tg.topics_not_in_topic": "ℹ️ 请先进入一个具体话题（或使用自动创建话题）。",
+    "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) 仍在处理中（步数：{steps}，约 {mins} 分钟）…",
+    "tg.hermes_request_accepted": "⏳ 请求已发送给 Hermes (`{profile}`)，正在等待回复…",
 }

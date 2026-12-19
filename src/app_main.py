@@ -82,6 +82,8 @@ from src.gateway.server import LocalGatewayServer
 
 from src.i18n import t, register_language_listener, unregister_language_listener
 
+from src.services.updater import __version__ as APP_VERSION
+
 
 
 import re
@@ -313,86 +315,56 @@ class TelegramMostApplication:
 
 
     def _setup_logging(self) -> None:
-
         logger.setLevel(logging.INFO)
-
         logger.propagate = False
-
         formatter = logging.Formatter("[%(asctime)s] [%(levelname)s] [%(name)s]: %(message)s")
-
         redact_filter = SecretRedactingFilter()
 
-        logger.addFilter(redact_filter)
+        if not any(isinstance(f, SecretRedactingFilter) for f in logger.filters):
+            logger.addFilter(redact_filter)
 
-
-
-        # Attach SecretRedactingFilter to root logger
-
-        logging.getLogger().addFilter(redact_filter)
-
-
+        root_logger = logging.getLogger()
+        if not any(isinstance(f, SecretRedactingFilter) for f in root_logger.filters):
+            root_logger.addFilter(redact_filter)
 
         # Silence and redact noisy libraries
-
         for noisy in ("httpx", "httpcore", "telethon"):
-
             nl = logging.getLogger(noisy)
-
             nl.setLevel(logging.WARNING)
-
-            nl.addFilter(redact_filter)
-
-
+            if not any(isinstance(f, SecretRedactingFilter) for f in nl.filters):
+                nl.addFilter(redact_filter)
 
         # Console
-
-        ch = logging.StreamHandler(sys.stdout)
-
-        ch.setFormatter(formatter)
-
-        ch.addFilter(redact_filter)
-
-        logger.addHandler(ch)
-
-
+        if not any(getattr(h, "_tgmost_console", False) for h in logger.handlers):
+            ch = logging.StreamHandler(sys.stdout)
+            ch._tgmost_console = True  # type: ignore[attr-defined]
+            ch.setFormatter(formatter)
+            ch.addFilter(redact_filter)
+            logger.addHandler(ch)
 
         # File
-
-        if self.enable_file_logging:
-
+        if self.enable_file_logging and not any(
+            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger.handlers
+        ):
             log_file = self.config_manager.logs_dir / "app.log"
-
             try:
-
                 self._file_handler = logging.handlers.RotatingFileHandler(
-
                     str(log_file),
-
                     maxBytes=5 * 1024 * 1024,
-
                     backupCount=3,
-
-                    encoding="utf-8"
-
+                    encoding="utf-8",
                 )
-
                 self._file_handler.setFormatter(formatter)
-
                 self._file_handler.addFilter(redact_filter)
-
                 logger.addHandler(self._file_handler)
-
             except Exception as e:
-
                 print(f"Warning: Could not open log file {log_file}: {e}")
 
-
-
         # Memory Handler
-
-        GLOBAL_LOG_HANDLER.addFilter(redact_filter)
-
-        logger.addHandler(GLOBAL_LOG_HANDLER)
+        if not any(isinstance(f, SecretRedactingFilter) for f in GLOBAL_LOG_HANDLER.filters):
+            GLOBAL_LOG_HANDLER.addFilter(redact_filter)
+        if GLOBAL_LOG_HANDLER not in logger.handlers:
+            logger.addHandler(GLOBAL_LOG_HANDLER)
 
 
 
@@ -424,7 +396,7 @@ class TelegramMostApplication:
 
         """Main lifecycle runner."""
 
-        logger.info("=== Starting Telegram Most for Windows v1.5.0 ===")
+        logger.info(f"=== Starting Telegram Most for Windows v{APP_VERSION} ===")
 
 
 
@@ -1285,7 +1257,7 @@ class TelegramMostApplication:
                 if self.tray:
                     self.tray.notify_threadsafe(
                         "Telegram Most",
-                        t("tray.up_to_date_body", version=getattr(self.updater, 'current_version', '1.5.0'))
+                        t("tray.up_to_date_body", version=getattr(self.updater, 'current_version', APP_VERSION))
                     )
         except Exception as err:
             logger.warning(f"Manual update check failed: {err}")

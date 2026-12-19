@@ -281,14 +281,17 @@ STRINGS = {
     "tg.session_autodiscover": "Автопошук",
     "tg.session_unset": "Не задано",
     "tg.status_text": (
-        "📊 **Діагностика Telegram Most v{version}**\n"
-        "• Міст: **{bridge_name}**\n"
-        "• Статус з'єднання: `{status}`\n"
-        "• Сесія UUID: `{session_id}`\n"
-        "• REST/MCP Шлюз: `127.0.0.1:{port}` (Активний)\n"
-        "• Голосові відповіді: `{voice_state}`\n"
-        "• Мова інтерфейсу: `{lang_name}`\n"
-        "• Черга Outbox: `{outbox_dir}`\n"
+        "📊 Діагностика Telegram Most v{version}\n"
+        "• Агент: {agent}\n"
+        "• Чат: {chat_title}\n"
+        "{model_line}"
+        "──────────\n"
+        "• Статус з'єднання: {status}\n"
+        "• Сесія UUID: {session_id}\n"
+        "• REST/MCP Шлюз: 127.0.0.1:{port} (Активний)\n"
+        "• Голосові відповіді: {voice_state}\n"
+        "• Мова інтерфейсу: {lang_name}\n"
+        "• Черга Outbox: {outbox_dir}\n"
     ),
     "tg.voice_on": "Увімкнено",
     "tg.voice_off": "Вимкнено",
@@ -566,4 +569,49 @@ STRINGS = {
     "watcher.err_self_reaction": "Заблоковано спробу поставити реакцію самому собі (Anti-Self-Target).",
     "watcher.err_self_message": "Заблоковано надсилання самому собі у «Збережене» (Anti-Self-Target).",
     "watcher.err_flood_wait": "Обмеження Telegram FloodWait ({seconds} сек).",
+
+    # --- Hermes Agent Backend (v1.5.1+) ---
+    "gui.bridge_backend": "Агент (Backend):",
+    "gui.hermes_profile": "Профіль Hermes:",
+    "cmd.profile": "👤 Профіль Hermes",
+    "cmd.model": "🧠 Модель Hermes",
+    "cmd.kb": "⌨️ Показати/сховати кнопки",
+    "tg.hermes_new_chat": "Новий чат",
+    "tg.hermes_new_chat_btn": "➕ Новий чат Hermes",
+    "tg.hermes_new_chat_msg": "✨ Режим нового чату Hermes активовано. Наступне повідомлення почне нову сесію.",
+    "tg.hermes_err": "⚠️ Помилка Hermes: {error}",
+    "tg.hermes_profile_btn": "👤 Профіль: {profile}",
+    "tg.hermes_model_btn": "🧠 Модель",
+    "tg.hermes_profile_menu": "👤 **Вибір профілю Hermes**\nПоточний профіль: `{profile}`\n\nОберіть профіль:",
+    "tg.hermes_profile_switched": "✅ Профіль Hermes перемкнено на `{profile}`.\nОберіть чат цього профілю нижче:",
+    "tg.hermes_model_loading": "⏳ Завантажую каталог моделей Hermes (`{profile}`)...",
+    "tg.hermes_model_providers_title": "🧠 **Налаштування моделі Hermes ({profile})**\nПоточна модель: `{model}`\nПровайдер: `{provider}`\n\nОберіть провайдера:",
+    "tg.hermes_model_list_title": "🧠 **Моделі провайдера {provider}** ({profile})\nПоточна: `{model}`\n\nОберіть модель:",
+    "tg.hermes_model_switched": "✅ Модель профілю `{profile}` змінено:\n• Провайдер: `{provider}`\n• Модель: `{model}`\n*(Синхронізовано з config.yaml Hermes)*",
+    "tg.hermes_only_cmd": "ℹ️ Ця команда доступна лише для мостів із бекендом Hermes.",
+    "tg.watch_antigravity_only": "ℹ️ Моніторинг особистих чатів (/watch) працює лише у темі Antigravity.",
+    "tg.btn_close": "✖️ Закрити",
+    "tg.panel_closed": "✖️ Меню закрито.",
+    "tg.kb_hide": "🔽 Сховати",
+    "tg.kb_hidden_msg": "🔽 Нижню панель приховано. Усі команди доступні в кнопці «Меню» або поверніть панель командою /kb.",
+    "tg.kb_shown_msg": "⌨️ Нижню панель кнопок показано.",
+    "tg.btn_toggle_kb_show": "⌨️ Показати панель",
+    "tg.btn_toggle_kb_hide": "🔽 Сховати панель",
+    "tg.status_hermes_block": "• Профіль Hermes: `{profile}`\n• Модель: `{model}` (`{provider}`)\n",
+    "tg.status_agent_hermes": "🤖 Hermes (профіль: {profile})",
+    "tg.status_agent_antigravity": "⚡ Antigravity",
+    "tg.status_model_line": "• Модель: {model} ({provider})\n",
+    "tg.chat_choose_scoped": "{agent} — оберіть активний чат:",
+    "cmd.topics": "🧵 Теми агентів (Єдиний чат)",
+    "tg.btn_topics": "🧵 Теми агентів",
+    "tg.topics_menu_title": "🧵 **Теми Telegram (Єдиний бот для всіх агентів)**\n{route_info}\n\nКожна тема зберігає власну стрічку історії для обраного агента та профілю.",
+    "tg.topics_auto_btn": "✨ Автостворення тем (Antigravity + Hermes)",
+    "tg.topics_bind_ag_btn": "⚡ Прив'язати цю тему до Antigravity",
+    "tg.topics_bind_hermes_btn": "🤖 Прив'язати до Hermes ({profile})",
+    "tg.topics_created_ok": "✅ **Теми створено в чаті з ботом:**\n{list}\n\nВідкрийте потрібну тему та пишіть туди напряму — відповіді агентів не перетинаються.",
+    "tg.topics_need_botfather": "⚠️ **Telegram відхилив створення тем:** `{error}`\n\nЩоб увімкнути теми в цьому боті:\n1. Відкрийте **@BotFather** і натисніть синю кнопку **Open** знизу ліворуч (міні-застосунок BotFather).\n2. Оберіть цього бота → **Bot Settings** → увімкніть **Threaded Mode**.\n3. Натисніть автостворення тем ще раз.",
+    "tg.topics_bound_ok": "✅ Цю тему прив'язано до: `{target}`.",
+    "tg.topics_not_in_topic": "ℹ️ Спочатку зайдіть усередину потрібної теми (або натисніть автостворення).",
+    "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) ще виконує завдання (кроків: {steps}, ~{mins} хв)…",
+    "tg.hermes_request_accepted": "⏳ Запит передано Hermes (`{profile}`), очікую відповідь…",
 }

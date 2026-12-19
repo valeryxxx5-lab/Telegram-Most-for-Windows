@@ -1,4 +1,4 @@
-﻿¡Instalación de Telegram Most for Windows v1.5.0 completada! Guía de inicio rápido:
+﻿¡Instalación de Telegram Most for Windows v1.6.0 completada! Guía de inicio rápido:
 
 1. Dónde encontrar el icono en la bandeja del sistema:
    • Tras iniciarse, Telegram Most funciona silenciosamente en el área de notificaciones de Windows (revise el icono "^" junto al reloj): Amarillo = Conectando, Verde = Activo, Rojo = Requiere configuración.

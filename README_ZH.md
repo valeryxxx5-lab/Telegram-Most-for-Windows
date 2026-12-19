@@ -1,11 +1,11 @@
-# 🌉 Telegram Most for Windows (v1.5.0)
+# 🌉 Telegram Most for Windows (v1.6.0)
 
 [English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md) | [中文](README_ZH.md) | [Español](README_ES.md)
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-379%20passed-brightgreen.svg)
 ![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK%20%7C%20ZH%20%7C%20ES-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
@@ -51,7 +51,7 @@
 
 ---
 
-## 🚀 核心功能 (v1.5.0)
+## 🚀 核心功能 (v1.6.0)
 
 ### 🌐 0. 完整多语言支持 (RU / EN / DE / UK / ZH / ES)
 * **开箱即用 6 种语言：** 为 **🇷🇺 Русский (`ru`)**、**🇬🇧 English (`en`)**、**🇩🇪 Deutsch (`de`)**、**🇺🇦 Українська (`uk`)**、**🇨🇳 中文 (`zh`)** 和 **🇪🇸 Español (`es`)** 提供完整本地化界面。
@@ -95,12 +95,12 @@
 ## 📦 快速开始
 
 ### 方式 1：标准 Windows 安装程序（推荐）
-1. 从 [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) 页面下载 **`Telegram_Most_v1.5.0_Setup.exe`**。
+1. 从 [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) 页面下载 **`Telegram_Most_v1.6.0_Setup.exe`**。
 2. 运行安装向导：选择界面语言（`RU / EN / DE / UK / ZH / ES`）、安装模式（**仅为我安装**，无需管理员权限；或 **为所有用户安装**）、目标文件夹、快捷方式以及自启动方式（默认推荐登录后延迟 5 分钟启动）。
 3. 安装向导内已附带安装前准备清单与首次启动指引。
 
 ### 方式 2：便携版（免安装 ZIP 压缩包）
-1. 从 [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) 页面下载 **`Telegram_Most_v1.5.0_Portable_Release.zip`** *（内置自动更新服务同样使用该发布包）*。
+1. 从 [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) 页面下载 **`Telegram_Most_v1.6.0_Portable_Release.zip`** *（内置自动更新服务同样使用该发布包）*。
 2. 解压至任意文件夹（例如 `D:\Programs\TelegramMost`）。
 3. 运行 **`start_now.vbs`**（或 `TelegramMost.exe --minimized`），程序图标将出现在系统托盘中。
 4. *（可选）* 如需随 Windows 自启动，可将 **`delayed_autostart.vbs`** 的快捷方式放入启动文件夹（`Win + R` → `shell:startup`）。
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *（如果系统启用了本地 HTTP 代理，请在运行本地回环测试前设置 `NO_PROXY=127.0.0.1,localhost`。）*
 
-当前 **v1.5.0** 测试结果：**`325 passed, 2 skipped`**（0 失败）。
+当前 **v1.6.0** 测试结果：**`379 passed, 2 skipped`**（0 失败）。
 
 ---
 

@@ -1,11 +1,11 @@
-# 🌉 Telegram Most for Windows (v1.5.0)
+# 🌉 Telegram Most for Windows (v1.6.0)
 
 [English](README_EN.md) | [Deutsch](README_DE.md) | [Українська](README_UK.md) | [Русский](README.md) | [中文](README_ZH.md) | [Español](README_ES.md)
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-379%20passed-brightgreen.svg)
 ![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK%20%7C%20ZH%20%7C%20ES-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
@@ -51,7 +51,7 @@
 
 ---
 
-## 🚀 Основные возможности (v1.5.0)
+## 🚀 Основные возможности (v1.6.0)
 
 ### 🌐 0. Полная мультиязычность (RU / EN / DE / UK / ZH / ES)
 * **6 языков «из коробки»:** полная локализация интерфейса для **🇷🇺 Русский (`ru`)**, **🇬🇧 English (`en`)**, **🇩🇪 Deutsch (`de`)**, **🇺🇦 Українська (`uk`)**, **🇨🇳 中文 (`zh`)** и **🇪🇸 Español (`es`)**.
@@ -95,12 +95,12 @@
 ## 📦 Быстрый старт
 
 ### Вариант 1. Стандартный установщик Windows (рекомендуется)
-1. Скачайте **`Telegram_Most_v1.5.0_Setup.exe`** со страницы [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest).
+1. Скачайте **`Telegram_Most_v1.6.0_Setup.exe`** со страницы [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest).
 2. Запустите мастер установки: выберите язык (`RU / EN / DE / UK / ZH / ES`), режим установки (**только для себя** без прав администратора или **для всех пользователей**), папку назначения, ярлыки и режим автозапуска (по умолчанию рекомендуется отложенный старт через 5 минут после входа в Windows).
 3. В сам установщик встроена краткая памятка по подготовке и подсказки для первого запуска.
 
 ### Вариант 2. Портативная версия (ZIP без установки)
-1. Скачайте **`Telegram_Most_v1.5.0_Portable_Release.zip`** со страницы [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) *(этот же архив используется встроенной службой автообновления)*.
+1. Скачайте **`Telegram_Most_v1.6.0_Portable_Release.zip`** со страницы [Releases](https://github.com/valeryxxx5-lab/Telegram-Most-for-Windows/releases/latest) *(этот же архив используется встроенной службой автообновления)*.
 2. Распакуйте архив в любую удобную папку (например, `D:\Programs\TelegramMost`).
 3. Запустите **`start_now.vbs`** (или `TelegramMost.exe --minimized`) — значок программы появится в системном трее.
 4. *(По желанию)* Для автозапуска вместе с Windows поместите ярлык на **`delayed_autostart.vbs`** в папку Автозагрузка (`Win + R` → `shell:startup`).
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *(Если в системе включён локальный HTTP-прокси, для loopback-тестов задайте `NO_PROXY=127.0.0.1,localhost`.)*
 
-Актуальный прогон **v1.5.0**: **`325 passed, 2 skipped`** (0 ошибок).
+Актуальный прогон **v1.6.0**: **`379 passed, 2 skipped`** (0 ошибок).
 
 ---
 

@@ -6,6 +6,7 @@ Outbox directory monitoring, and agent core auto-discovery.
 
 import os
 import sys
+import copy
 import json
 import time
 import shutil
@@ -18,11 +19,14 @@ import re
 import uuid
 from uuid import uuid4
 import secrets
+from collections import OrderedDict
 from enum import Enum
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Callable, Set, Tuple
 
 from src.config_manager import ConfigManager
+from src.services.hermes_backend import HermesBackend
+from src.services.updater import __version__ as APP_VERSION
 from src.utils.ffmpeg_resolver import FFmpegResolver
 from src.utils.fs_security import restrict_file_permissions as _restrict_file_permissions
 from src.utils.message_splitter import split_telegram_message
@@ -136,8 +140,26 @@ class TelegramBridgeCore:
         self.bridge_id = bridge_config.get("id", "default")
         self.bridge_name = bridge_config.get("name", "Default Bridge")
         self.bot_token = bridge_config.get("bot_token", "") or config_manager.bot_token
-        self.conversation_id = bridge_config.get("conversation_id", "") or config_manager.active_conversation_id
+        self.backend_type = str(bridge_config.get("backend_type", "antigravity") or "antigravity").strip().lower()
+        self.hermes_profile = str(bridge_config.get("hermes_profile", "") or "").strip()
+        if self.backend_type == "hermes":
+            self.conversation_id = str(bridge_config.get("conversation_id", "") or "").strip()
+        else:
+            self.conversation_id = bridge_config.get("conversation_id", "") or config_manager.active_conversation_id
         self.active_conversation_id = self.conversation_id
+        self._hermes_cb_map: "OrderedDict[str, Tuple[str, str]]" = OrderedDict()
+        self._hermes_model_cache: Dict[str, Dict[str, Any]] = {}
+        self._hermes_model_cb_map: "OrderedDict[str, Tuple[str, str, str]]" = OrderedDict()
+        self._reply_kb_hidden: bool = bool(bridge_config.get("hide_reply_keyboard", False))
+        self._hermes_backend = HermesBackend()
+        self._thread_routes: Dict[str, Dict[str, Any]] = copy.deepcopy(bridge_config.get("thread_routes") or {})
+        self._topic_name_cache: OrderedDict[int, str] = OrderedDict()
+        self._topic_rename_locks: OrderedDict[int, asyncio.Lock] = OrderedDict()
+        self._topic_rename_cooldowns: OrderedDict[int, float] = OrderedDict()
+        self._topic_rename_tasks: set = set()
+        self._last_antigravity_thread_id: Optional[int] = None
+        self._hermes_route_locks: Dict[str, asyncio.Lock] = {}
+        self._topics_lock = asyncio.Lock()
 
         outbox_p = bridge_config.get("outbox_dir", "")
         if outbox_p:
@@ -165,6 +187,7 @@ class TelegramBridgeCore:
 
         # Typing indicator management
         self._thinking_chats: Dict[int, float] = {}
+        self._thinking_topic_tasks: Dict[Tuple[int, Optional[int]], Dict[str, Any]] = {}
         self._typing_semaphore = asyncio.Semaphore(5)
         self._http_client: Optional[Any] = None
         
@@ -173,8 +196,8 @@ class TelegramBridgeCore:
         self._drafts_lock = asyncio.Lock()
         self._last_watched_msg_id: Dict[int, int] = {}
 
-        # Token streaming sessions per chat
-        self._stream_sessions: Dict[int, TelegramStreamSession] = {}
+        # Token streaming sessions keyed by (chat_id, thread_id) or legacy chat_id
+        self._stream_sessions: Dict[Any, TelegramStreamSession] = {}
         self._stream_lock = asyncio.Lock()
 
         # Cryptographic Pairing Manager for Zero-Friction Onboarding
@@ -202,8 +225,8 @@ class TelegramBridgeCore:
         self._pending_resolve_choices: Dict[str, Dict[str, Any]] = {}
         self._resolve_lock = asyncio.Lock()
         
-        # Unauthorized access log throttling
-        self.last_unauth_log: Dict[int, float] = {}
+        # Unauthorized access log throttling (bounded LRU up to 1000 user_ids)
+        self.last_unauth_log: "OrderedDict[int, float]" = OrderedDict()
 
         FFmpegResolver.resolve_and_inject()
 
@@ -270,7 +293,10 @@ class TelegramBridgeCore:
                 u_str = f" (@{c['username']})" if c.get("username") else ""
                 btn_label = f"👤 {c['full_name']}{u_str}"[:35]
                 buttons.append([{"text": btn_label, "callback_data": f"w_res:{req_id}:{idx}"}])
-            buttons.append([{"text": t("tg.watch_btn_cancel"), "callback_data": "w_back"}])
+            buttons.append([
+                {"text": t("tg.watch_btn_cancel"), "callback_data": "w_back"},
+                {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+            ])
             msg = t("tg.watch_multi_match", name=name)
             await self.send_telegram_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
         else:
@@ -287,10 +313,19 @@ class TelegramBridgeCore:
             {"command": "watch", "description": t("cmd.watch")},
             {"command": "chat", "description": t("cmd.chat")},
             {"command": "status", "description": t("cmd.status")},
+            {"command": "topics", "description": t("cmd.topics")},
+            {"command": "kb", "description": t("cmd.kb")},
             {"command": "update", "description": t("cmd.update")},
             {"command": "lang", "description": t("cmd.lang")},
             {"command": "start", "description": t("cmd.start")},
         ]
+        has_hermes_route = any(
+            isinstance(r, dict) and r.get("backend") == "hermes"
+            for r in (self._thread_routes or {}).values()
+        )
+        if getattr(self, "backend_type", "antigravity") == "hermes" or has_hermes_route:
+            commands.insert(6, {"command": "profile", "description": t("cmd.profile")})
+            commands.insert(7, {"command": "model", "description": t("cmd.model")})
         try:
             client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
             if client:
@@ -493,8 +528,262 @@ class TelegramBridgeCore:
 
         return {}
 
-    async def forward_to_agent(self, chat_id: int, text: str, conversation_id: str, already_wrapped: bool = False) -> bool:
-        """Sends user message to Antigravity Agent Core via language_server.exe CLI agentapi."""
+    @staticmethod
+    def _lru_set(od: OrderedDict, key: Any, value: Any, max_size: int = 500) -> None:
+        od[key] = value
+        od.move_to_end(key)
+        while len(od) > max_size:
+            od.popitem(last=False)
+
+    @staticmethod
+    def _norm_thread_id(thread_id: Optional[int]) -> Optional[int]:
+        if isinstance(thread_id, int) and not isinstance(thread_id, bool) and thread_id > 0:
+            return int(thread_id)
+        return None
+
+    def _mark_thinking_start(self, chat_id: int, thread_id: Optional[int] = None) -> None:
+        tid = self._norm_thread_id(thread_id)
+        key = (chat_id, tid)
+        entry = self._thinking_topic_tasks.get(key)
+        if entry is None:
+            self._thinking_topic_tasks[key] = {"count": 1, "started": time.time()}
+        else:
+            entry["count"] = int(entry.get("count", 0)) + 1
+            entry["started"] = time.time()
+        self._thinking_chats[chat_id] = time.time()
+
+    def _mark_thinking_done(self, chat_id: int, thread_id: Optional[int] = None) -> None:
+        tid = self._norm_thread_id(thread_id)
+        key = (chat_id, tid)
+        if key in self._thinking_topic_tasks:
+            cnt = int(self._thinking_topic_tasks[key].get("count", 1)) - 1
+            if cnt <= 0:
+                self._thinking_topic_tasks.pop(key, None)
+            else:
+                self._thinking_topic_tasks[key]["count"] = cnt
+        elif tid is None:
+            # Clear only bare entries when no explicit topic key matches
+            self._thinking_topic_tasks.pop((chat_id, None), None)
+        still_active = any(cid == chat_id for (cid, _) in self._thinking_topic_tasks)
+        if not still_active:
+            self._thinking_chats.pop(chat_id, None)
+
+    @staticmethod
+    def _thread_kw(thread_id: Optional[int]) -> Dict[str, int]:
+        if isinstance(thread_id, int) and not isinstance(thread_id, bool) and thread_id > 0:
+            return {"message_thread_id": int(thread_id)}
+        return {}
+
+    def _get_thread_route(self, thread_id: Optional[int] = None) -> Tuple[str, str, str]:
+        """Returns (backend_type, hermes_profile, conversation_id) for the given Telegram topic thread_id."""
+        default_backend = getattr(self, "backend_type", "antigravity")
+        default_profile = getattr(self, "hermes_profile", "")
+        default_conv = self.active_conversation_id
+        tid = self._norm_thread_id(thread_id)
+        if tid is not None:
+            route = self._thread_routes.get(str(tid))
+            if isinstance(route, dict):
+                rb = str(route.get("backend") or default_backend).strip().lower()
+                rp = str(route.get("hermes_profile") or "").strip() if rb == "hermes" else ""
+                if "conversation_id" in route:
+                    rc = str(route.get("conversation_id") or "").strip()
+                elif rb == default_backend:
+                    rc = default_conv
+                else:
+                    rc = "" if rb == "hermes" else self.config_manager.active_conversation_id
+                return rb, rp, rc
+        return default_backend, default_profile, default_conv
+
+    def _update_thread_route(self, thread_id: Optional[int], **fields: Any) -> None:
+        """Persists routing fields for a specific Telegram topic thread_id, or bridge defaults when unbound."""
+        tid = self._norm_thread_id(thread_id)
+        if tid is not None:
+            key = str(tid)
+            if key in self._thread_routes and isinstance(self._thread_routes[key], dict):
+                self._thread_routes[key].update(fields)
+                self._compact_thread_routes()
+                if hasattr(self.config_manager, "update_bridge_config"):
+                    self.config_manager.update_bridge_config(
+                        self.bridge_id, {"thread_routes": copy.deepcopy(self._thread_routes)}
+                    )
+                return
+        if "backend" in fields:
+            self.backend_type = str(fields["backend"] or "antigravity").strip().lower()
+        if "hermes_profile" in fields:
+            self.hermes_profile = str(fields["hermes_profile"] or "").strip()
+        if "conversation_id" in fields:
+            self.conversation_id = str(fields["conversation_id"] or "")
+            self.active_conversation_id = self.conversation_id
+        if hasattr(self.config_manager, "update_bridge_config"):
+            upd: Dict[str, Any] = {}
+            if "backend" in fields:
+                upd["backend_type"] = self.backend_type
+            if "hermes_profile" in fields:
+                upd["hermes_profile"] = self.hermes_profile
+            if "conversation_id" in fields:
+                upd["conversation_id"] = self.conversation_id
+            if upd:
+                self.config_manager.update_bridge_config(self.bridge_id, upd)
+
+    def _get_antigravity_thread_id(self) -> Optional[int]:
+        """Returns target Telegram topic thread_id for async Antigravity outbox messages, if topics exist."""
+        if isinstance(self._last_antigravity_thread_id, int) and not isinstance(self._last_antigravity_thread_id, bool) and self._last_antigravity_thread_id > 0:
+            return self._last_antigravity_thread_id
+        for tid_str, route in (self._thread_routes or {}).items():
+            if isinstance(route, dict) and route.get("backend") == "antigravity":
+                try:
+                    tid_int = int(tid_str)
+                    if tid_int > 0:
+                        return tid_int
+                except (ValueError, TypeError):
+                    continue
+        return None
+
+    async def _run_hermes_prompt_task(
+        self,
+        chat_id: int,
+        text: str,
+        profile: str,
+        session_id: str,
+        thread_id: Optional[int] = None,
+        already_wrapped: bool = False,
+    ) -> bool:
+        """Executes a Hermes prompt asynchronously so inbound polling and other topics remain unblocked."""
+        tid = self._norm_thread_id(thread_id)
+        route_is_overridden = tid is not None and str(tid) in self._thread_routes
+        lock_key = f"thread:{tid}" if route_is_overridden else f"default:{profile or 'default'}"
+        route_lock = self._hermes_route_locks.setdefault(lock_key, asyncio.Lock())
+        progress_msg_id: Optional[int] = None
+        t_kw = self._thread_kw(tid)
+
+        async with route_lock:
+            cur_backend, cur_profile, cur_sid = self._get_thread_route(tid)
+            if cur_backend != "hermes":
+                self._mark_thinking_done(chat_id, tid)
+                return False
+            eff_profile = cur_profile
+            eff_sid = cur_sid
+
+            async def _on_progress(steps: int, elapsed: int) -> None:
+                nonlocal progress_msg_id
+                mins = max(1, int(elapsed) // 60)
+                msg_txt = t("tg.hermes_working_progress", profile=eff_profile or "default", steps=steps, mins=mins)
+                if progress_msg_id is None:
+                    progress_msg_id = await self.send_telegram_message_return_id(chat_id, msg_txt, **t_kw)
+                else:
+                    await self.edit_telegram_message(chat_id, progress_msg_id, msg_txt)
+
+            try:
+                try:
+                    progress_msg_id = await self.send_telegram_message_return_id(
+                        chat_id,
+                        t("tg.hermes_request_accepted", profile=eff_profile or "default"),
+                        **t_kw,
+                    )
+                except Exception:
+                    progress_msg_id = None
+                return await self.forward_to_agent(
+                    chat_id,
+                    text,
+                    conversation_id=eff_sid,
+                    already_wrapped=already_wrapped,
+                    message_thread_id=tid,
+                    backend_type="hermes",
+                    hermes_profile=eff_profile,
+                    on_progress=_on_progress,
+                    manage_thinking=False,
+                )
+            finally:
+                if progress_msg_id:
+                    try:
+                        await self.delete_telegram_message(chat_id, progress_msg_id)
+                    except Exception:
+                        pass
+                self._mark_thinking_done(chat_id, tid)
+                # Keep route locks map clean once idle and unawaited
+                if len(self._hermes_route_locks) > 64:
+                    for lk in list(self._hermes_route_locks):
+                        lk_obj = self._hermes_route_locks.get(lk)
+                        if (
+                            lk_obj is not None
+                            and not lk_obj.locked()
+                            and not getattr(lk_obj, "_waiters", None)
+                            and lk != lock_key
+                        ):
+                            self._hermes_route_locks.pop(lk, None)
+
+    def _spawn_hermes_prompt_task(
+        self,
+        chat_id: int,
+        text: str,
+        profile: str,
+        session_id: str,
+        thread_id: Optional[int] = None,
+        already_wrapped: bool = False,
+    ) -> asyncio.Task:
+        task = asyncio.create_task(
+            self._run_hermes_prompt_task(
+                chat_id=chat_id,
+                text=text,
+                profile=profile,
+                session_id=session_id,
+                thread_id=thread_id,
+                already_wrapped=already_wrapped,
+            )
+        )
+        self.background_tasks.add(task)
+        task.add_done_callback(self.background_tasks.discard)
+        return task
+
+    async def forward_to_agent(
+        self,
+        chat_id: int,
+        text: str,
+        conversation_id: str,
+        already_wrapped: bool = False,
+        message_thread_id: Optional[int] = None,
+        backend_type: Optional[str] = None,
+        hermes_profile: Optional[str] = None,
+        on_progress: Optional[Callable[[int, int], Any]] = None,
+        manage_thinking: bool = True,
+    ) -> bool:
+        """Sends user message to the configured backend (Antigravity Agent Core or Hermes CLI)."""
+        eff_backend = (backend_type or getattr(self, "backend_type", "antigravity") or "antigravity").strip().lower()
+        eff_profile = getattr(self, "hermes_profile", "") if hermes_profile is None else str(hermes_profile).strip()
+        tid = self._norm_thread_id(message_thread_id)
+        t_kw = self._thread_kw(tid)
+        if eff_backend == "hermes":
+            try:
+                send_kwargs: Dict[str, Any] = {
+                    "profile": eff_profile,
+                    "session_id": conversation_id or "",
+                }
+                if on_progress is not None:
+                    send_kwargs["on_progress"] = on_progress
+                ok, reply, resolved_sid = await self._hermes_backend.send_prompt(text, **send_kwargs)
+            except Exception as hermes_ex:
+                if manage_thinking:
+                    self._mark_thinking_done(chat_id, tid)
+                await self.send_telegram_message(chat_id, t("tg.hermes_err", error=str(hermes_ex)), **t_kw)
+                return False
+
+            if manage_thinking:
+                self._mark_thinking_done(chat_id, tid)
+            cur_backend, cur_profile, _ = self._get_thread_route(tid)
+            if cur_backend == "hermes" and cur_profile == eff_profile:
+                if resolved_sid and resolved_sid != conversation_id:
+                    # Guard against overwriting route if topic/profile was rebound while Hermes ran
+                    self._update_thread_route(tid, conversation_id=resolved_sid)
+                if tid is not None and (ok or resolved_sid):
+                    self._schedule_topic_name_sync(chat_id, tid)
+
+            kb = self.get_reply_keyboard(thread_id=tid) if tid else self.get_reply_keyboard()
+            if ok:
+                await self.send_telegram_message(chat_id, reply, reply_markup=kb, **t_kw)
+                return True
+            await self.send_telegram_message(chat_id, t("tg.hermes_err", error=reply), **t_kw)
+            return False
+
         import subprocess
         import psutil
 
@@ -511,11 +800,16 @@ class TelegramBridgeCore:
             except Exception:
                 pass
 
+        if isinstance(message_thread_id, int) and message_thread_id > 0:
+            self._last_antigravity_thread_id = message_thread_id
+            self._schedule_topic_name_sync(chat_id, message_thread_id)
+
         if not conversation_id:
             self.logger.warning("Conversation ID is not configured.")
             await self.send_telegram_message(
                 chat_id,
-                t("tg.conv_unset_warn")
+                t("tg.conv_unset_warn"),
+                **t_kw,
             )
             return False
 
@@ -558,15 +852,17 @@ class TelegramBridgeCore:
         # 3. Format self-contained routing metadata for Antigravity Agent
         outbox_path_str = str(self.outbox_dir.resolve())
         wrapped_payload = text if already_wrapped else wrap_user_telegram_message(text)
+        topic_tag = f" | Топик: {message_thread_id}" if (isinstance(message_thread_id, int) and message_thread_id > 0) else ""
+        thread_json_part = f'"message_thread_id": {int(message_thread_id)}, ' if (isinstance(message_thread_id, int) and message_thread_id > 0) else ""
         meta_msg = (
-            f"[Входящее из Telegram | Бот: {self.bridge_name} (id: '{self.bridge_id}') | Чат: {chat_id}]\n"
+            f"[Входящее из Telegram | Бот: {self.bridge_name} (id: '{self.bridge_id}') | Чат: {chat_id}{topic_tag}]\n"
             f"{wrapped_payload}\n\n"
             f"📌 ИНСТРУКЦИЯ ДЛЯ АГЕНТА:\n"
             f"1. Если нет иных указаний пользователя, отвечать СТРОГО в Telegram через указанный бот ('{self.bridge_id}').\n"
             f"2. Для отправки ответа создайте JSON-файл в папке исходящих:\n"
             f"   {outbox_path_str}\\reply_TIMESTAMP.json\n"
             f"   со структурой:\n"
-            f"   {{\"chat_id\": {chat_id}, \"bot\": \"{self.bridge_id}\", \"text\": \"Ваш ответ\"}}\n"
+            f"   {{\"chat_id\": {chat_id}, {thread_json_part}\"bot\": \"{self.bridge_id}\", \"text\": \"Ваш ответ\"}}\n"
             f"3. Подробная спецификация протокола: docs/TELEGRAM_BRIDGE_PROTOCOL.md"
         )
         cmd = [str(ls_exe), "agentapi", "send-message", conversation_id, meta_msg]
@@ -626,11 +922,13 @@ class TelegramBridgeCore:
             self.logger.error(f"Exception forwarding to agentapi: {e}")
             return False
 
-    async def send_chat_action(self, chat_id: int, action: str) -> bool:
+    async def send_chat_action(self, chat_id: int, action: str, message_thread_id: Optional[int] = None) -> bool:
         """Sends chat action (e.g., 'typing') to Telegram."""
         import httpx
         url = f"{self.api_url}/sendChatAction"
-        payload = {"chat_id": chat_id, "action": action}
+        payload: Dict[str, Any] = {"chat_id": chat_id, "action": action}
+        if isinstance(message_thread_id, int) and message_thread_id > 0:
+            payload["message_thread_id"] = int(message_thread_id)
         try:
             client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
             if client:
@@ -643,17 +941,25 @@ class TelegramBridgeCore:
             self.logger.warning(f"Failed to send chat action {action}: {e}")
             return False
 
-    async def send_telegram_message(self, chat_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None) -> bool:
+    async def send_telegram_message(
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+        message_thread_id: Optional[int] = None,
+    ) -> bool:
         import httpx
         url = f"{self.api_url}/sendMessage"
         
         chunks = split_telegram_message(text, max_chunk_size=4000)
         results = []
+        t_kw = self._thread_kw(message_thread_id)
         
         client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
         if client:
             for i, chunk in enumerate(chunks):
                 payload: Dict[str, Any] = {"chat_id": chat_id, "text": chunk}
+                payload.update(t_kw)
                 if reply_markup is not None and i == len(chunks) - 1:
                     payload["reply_markup"] = reply_markup
                 try:
@@ -663,7 +969,30 @@ class TelegramBridgeCore:
                         self.logger.warning(f"Telegram flood limit 429 hit. Waiting {retry_after}s to retry chunk...")
                         await asyncio.sleep(retry_after)
                         r = await client.post(url, json=payload, timeout=10.0)
-                    success = r.status_code == 200 and r.json().get("ok", False)
+                    data = {}
+                    try:
+                        data = r.json()
+                    except Exception:
+                        pass
+                    success = r.status_code == 200 and data.get("ok", False)
+                    if not success and message_thread_id is not None and "message_thread_id" in payload:
+                        err_desc = str(data.get("description") or r.text or "")
+                        if r.status_code == 400 and self._is_topic_deleted_error(err_desc):
+                            self._purge_dead_topic(int(message_thread_id))
+                            t_kw = {}
+                            payload.pop("message_thread_id", None)
+                            self.logger.warning(
+                                f"sendMessage topic {message_thread_id} deleted; falling back to main chat."
+                            )
+                            r = await client.post(url, json=payload, timeout=10.0)
+                            data = {}
+                            try:
+                                data = r.json()
+                            except Exception:
+                                pass
+                            success = r.status_code == 200 and data.get("ok", False)
+                    if not success:
+                        self.logger.warning(f"sendMessage failed: HTTP {r.status_code} - {(r.text or '')[:300]}")
                     results.append(success)
                 except Exception as e:
                     self.logger.error(f"Error sending telegram message chunk: {e}")
@@ -675,6 +1004,7 @@ class TelegramBridgeCore:
             async with httpx.AsyncClient(timeout=10.0) as cl:
                 for i, chunk in enumerate(chunks):
                     payload: Dict[str, Any] = {"chat_id": chat_id, "text": chunk}
+                    payload.update(t_kw)
                     if reply_markup is not None and i == len(chunks) - 1:
                         payload["reply_markup"] = reply_markup
                     try:
@@ -684,7 +1014,30 @@ class TelegramBridgeCore:
                             self.logger.warning(f"Telegram flood limit 429 hit. Waiting {retry_after}s to retry chunk...")
                             await asyncio.sleep(retry_after)
                             r = await cl.post(url, json=payload)
-                        success = r.status_code == 200 and r.json().get("ok", False)
+                        data = {}
+                        try:
+                            data = r.json()
+                        except Exception:
+                            pass
+                        success = r.status_code == 200 and data.get("ok", False)
+                        if not success and message_thread_id is not None and "message_thread_id" in payload:
+                            err_desc = str(data.get("description") or r.text or "")
+                            if r.status_code == 400 and self._is_topic_deleted_error(err_desc):
+                                self._purge_dead_topic(int(message_thread_id))
+                                t_kw = {}
+                                payload.pop("message_thread_id", None)
+                                self.logger.warning(
+                                    f"sendMessage topic {message_thread_id} deleted; falling back to main chat."
+                                )
+                                r = await cl.post(url, json=payload)
+                                data = {}
+                                try:
+                                    data = r.json()
+                                except Exception:
+                                    pass
+                                success = r.status_code == 200 and data.get("ok", False)
+                        if not success:
+                            self.logger.warning(f"sendMessage failed: HTTP {r.status_code} - {(r.text or '')[:300]}")
                         results.append(success)
                     except Exception as e:
                         self.logger.error(f"Error sending telegram message chunk: {e}")
@@ -696,12 +1049,17 @@ class TelegramBridgeCore:
         return all(results) if results else False
 
     async def send_telegram_message_return_id(
-        self, chat_id: int, text: str, reply_markup: Optional[Dict[str, Any]] = None
+        self,
+        chat_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+        message_thread_id: Optional[int] = None,
     ) -> Optional[int]:
         """Sends a single message frame to Telegram and returns message_id on success."""
         import httpx
         url = f"{self.api_url}/sendMessage"
         payload: Dict[str, Any] = {"chat_id": chat_id, "text": text}
+        payload.update(self._thread_kw(message_thread_id))
         if reply_markup:
             payload["reply_markup"] = reply_markup
         client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
@@ -719,10 +1077,98 @@ class TelegramBridgeCore:
                 retry_after = r.json().get("parameters", {}).get("retry_after", 5)
                 self.logger.warning(f"send_telegram_message_return_id 429: retry after {retry_after}s")
             else:
+                data = {}
+                try:
+                    data = r.json()
+                except Exception:
+                    pass
+                err_desc = str(data.get("description") or r.text or "")
+                if r.status_code == 400 and message_thread_id is not None and "message_thread_id" in payload and self._is_topic_deleted_error(err_desc):
+                    self._purge_dead_topic(int(message_thread_id))
+                    payload.pop("message_thread_id", None)
+                    self.logger.warning(
+                        f"send_telegram_message_return_id topic {message_thread_id} deleted; falling back to main chat."
+                    )
+                    if client:
+                        r2 = await client.post(url, json=payload, timeout=10.0)
+                    else:
+                        async with httpx.AsyncClient(timeout=10.0) as cl:
+                            r2 = await cl.post(url, json=payload)
+                    if r2.status_code == 200:
+                        d2 = r2.json()
+                        if d2.get("ok"):
+                            return d2.get("result", {}).get("message_id")
                 self.logger.warning(f"send_telegram_message_return_id failed: {r.status_code} - {r.text}")
         except Exception as e:
             self.logger.error(f"Error in send_telegram_message_return_id: {e}")
         return None
+
+    async def create_forum_topic(self, chat_id: int, name: str) -> Tuple[Optional[int], str]:
+        """Creates a Telegram forum topic (Private Chat Threaded Mode) and returns (thread_id, error_desc)."""
+        import httpx
+        url = f"{self.api_url}/createForumTopic"
+        payload = {"chat_id": chat_id, "name": str(name or "Agent")[:128]}
+        client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
+        try:
+            if client:
+                r = await client.post(url, json=payload, timeout=10.0)
+            else:
+                async with httpx.AsyncClient(timeout=10.0) as cl:
+                    r = await cl.post(url, json=payload)
+            data = {}
+            try:
+                data = r.json()
+            except Exception:
+                pass
+            if r.status_code == 200 and data.get("ok"):
+                tid = data.get("result", {}).get("message_thread_id")
+                if tid:
+                    return int(tid), ""
+            err_desc = str(data.get("description") or f"HTTP {r.status_code}")
+            self.logger.warning(f"createForumTopic({name!r}) failed: {err_desc}")
+            return None, err_desc
+        except Exception as e:
+            self.logger.error(f"Error in create_forum_topic({name!r}): {e}")
+            return None, str(e)
+
+    async def edit_forum_topic(self, chat_id: int, message_thread_id: int, name: str) -> Tuple[bool, str]:
+        """Renames a Telegram forum topic (Private Chat Threaded Mode). Returns (success, error_desc)."""
+        if not self.bot_token:
+            return False, "No bot token"
+        import httpx
+        clean_name = " ".join(str(name or "Agent").split()).strip()[:128] or "Agent"
+        url = f"{self.api_url}/editForumTopic"
+        payload = {"chat_id": chat_id, "message_thread_id": int(message_thread_id), "name": clean_name}
+        client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
+        try:
+            if client:
+                r = await client.post(url, json=payload, timeout=5.0)
+            else:
+                async with httpx.AsyncClient(timeout=5.0) as cl:
+                    r = await cl.post(url, json=payload)
+            data = {}
+            try:
+                data = r.json()
+            except Exception:
+                pass
+            if r.status_code == 200 and data.get("ok"):
+                self.logger.info(f"editForumTopic({message_thread_id}) -> {clean_name!r}")
+                return True, ""
+            err_desc = str(data.get("description") or f"HTTP {r.status_code}")
+            if "TOPIC_NOT_MODIFIED" in err_desc.upper():
+                return True, ""
+            if r.status_code == 429:
+                ra = 30
+                try:
+                    ra = int(data.get("parameters", {}).get("retry_after", 30) or 30)
+                except Exception:
+                    ra = 30
+                err_desc = f"HTTP 429 retry_after={ra}: {err_desc}"
+            self.logger.warning(f"editForumTopic({message_thread_id}, {clean_name!r}) failed: {err_desc}")
+            return False, err_desc
+        except Exception as e:
+            self.logger.error(f"Error in edit_forum_topic({message_thread_id}, {clean_name!r}): {e}")
+            return False, str(e)
 
     async def edit_telegram_message(self, chat_id: int, message_id: int, text: str) -> Tuple[bool, Optional[int]]:
         """Edits an existing Telegram message. Returns (success, retry_after)."""
@@ -798,35 +1244,38 @@ class TelegramBridgeCore:
                 if not self.is_path_safe(str(p_obj), allowed_candidates):
                     raise PermissionError(f"Security sandbox: path '{p_obj.name}' outside allowed directories.")
 
+        gw_tid = self._norm_thread_id(payload.get("message_thread_id")) or self._get_antigravity_thread_id()
+        gw_t_kw = self._thread_kw(gw_tid)
+
         if photo and os.path.exists(photo):
-            ok, r_after = await self.send_photo(chat_id, photo, caption=text)
+            ok, r_after = await self.send_photo(chat_id, photo, caption=text, **gw_t_kw)
             if not ok:
                 raise RuntimeError(f"send_photo failed (retry_after={r_after})")
-            self._thinking_chats.pop(chat_id, None)
+            self._mark_thinking_done(chat_id, gw_tid)
             return {"status": "dispatched", "type": "photo"}
         elif video and os.path.exists(video):
-            ok, r_after = await self.send_video(chat_id, video, caption=text)
+            ok, r_after = await self.send_video(chat_id, video, caption=text, **gw_t_kw)
             if not ok:
                 raise RuntimeError(f"send_video failed (retry_after={r_after})")
-            self._thinking_chats.pop(chat_id, None)
+            self._mark_thinking_done(chat_id, gw_tid)
             return {"status": "dispatched", "type": "video"}
         elif voice and os.path.exists(voice):
-            ok, r_after = await self.send_voice(chat_id, voice)
+            ok, r_after = await self.send_voice(chat_id, voice, **gw_t_kw)
             if not ok:
                 raise RuntimeError(f"send_voice failed (retry_after={r_after})")
-            self._thinking_chats.pop(chat_id, None)
+            self._mark_thinking_done(chat_id, gw_tid)
             return {"status": "dispatched", "type": "voice"}
         elif document and os.path.exists(document):
-            ok, r_after = await self.send_document(chat_id, document, caption=text)
+            ok, r_after = await self.send_document(chat_id, document, caption=text, **gw_t_kw)
             if not ok:
                 raise RuntimeError(f"send_document failed (retry_after={r_after})")
-            self._thinking_chats.pop(chat_id, None)
+            self._mark_thinking_done(chat_id, gw_tid)
             return {"status": "dispatched", "type": "document"}
         elif text:
-            ok = await self.send_telegram_message(chat_id, text)
+            ok = await self.send_telegram_message(chat_id, text, **gw_t_kw)
             if not ok:
                 raise RuntimeError("send_telegram_message failed")
-            self._thinking_chats.pop(chat_id, None)
+            self._mark_thinking_done(chat_id, gw_tid)
             return {"status": "dispatched", "type": "text"}
         else:
             return {"status": "empty_payload", "type": "noop"}
@@ -835,25 +1284,31 @@ class TelegramBridgeCore:
         """Dispatches token streaming chunks via TelegramStreamSession."""
         raw_chat_id = payload.get("chat_id") or self.config_manager.allowed_user_id
         chat_id = int(raw_chat_id)
+        gw_tid = self._norm_thread_id(payload.get("message_thread_id")) or self._get_antigravity_thread_id()
+        gw_t_kw = self._thread_kw(gw_tid)
         chunk = str(payload.get("chunk", payload.get("text", "")))
         is_final = bool(payload.get("is_final", False))
 
+        stream_key: Any = (chat_id, gw_tid) if gw_tid is not None else chat_id
         async with self._stream_lock:
-            session = self._stream_sessions.get(chat_id)
+            session = self._stream_sessions.get(stream_key)
             if not session:
+                async def _send_threaded(cid: int, txt: str) -> Optional[int]:
+                    return await self.send_telegram_message_return_id(cid, txt, **gw_t_kw)
+
                 session = TelegramStreamSession(
                     chat_id=chat_id,
-                    send_fn=self.send_telegram_message_return_id,
+                    send_fn=_send_threaded,
                     edit_fn=self.edit_telegram_message,
                 )
-                self._stream_sessions[chat_id] = session
+                self._stream_sessions[stream_key] = session
 
         await session.push_chunk(chunk, is_final=is_final)
 
         if is_final:
-            self._thinking_chats.pop(chat_id, None)
+            self._mark_thinking_done(chat_id, gw_tid)
             async with self._stream_lock:
-                self._stream_sessions.pop(chat_id, None)
+                self._stream_sessions.pop(stream_key, None)
 
         return {"status": "chunk_accepted", "chat_id": chat_id, "is_final": is_final}
 
@@ -861,6 +1316,8 @@ class TelegramBridgeCore:
         """Handles Human-in-the-Loop confirmation request: sends card with inline buttons and awaits user click."""
         raw_chat_id = payload.get("chat_id") or self.config_manager.allowed_user_id
         chat_id = int(raw_chat_id)
+        gw_tid = self._norm_thread_id(payload.get("message_thread_id")) or self._get_antigravity_thread_id()
+        gw_t_kw = self._thread_kw(gw_tid)
         prompt = str(payload.get("prompt", payload.get("message", t("tg.hitl_default_prompt"))))
         action = str(payload.get("action") or payload.get("action_details") or "")
         timeout_sec = float(payload.get("timeout_sec", 180.0))
@@ -881,7 +1338,7 @@ class TelegramBridgeCore:
             ]
         }
 
-        msg_id = await self.send_telegram_message_return_id(chat_id, card_text, reply_markup=keyboard)
+        msg_id = await self.send_telegram_message_return_id(chat_id, card_text, reply_markup=keyboard, **gw_t_kw)
         if not msg_id:
             return {"status": "error", "error": "Failed to send confirmation card to Telegram", "approved": False}
 
@@ -955,17 +1412,182 @@ class TelegramBridgeCore:
             self.logger.error(f"Error editing message reply markup: {e}")
             return False
 
-    def get_reply_keyboard(self) -> Dict[str, Any]:
-        """Builds persistent Reply Keyboard for quick access in Telegram."""
-        active_title = self.config_manager.get_chat_title(self.active_conversation_id)
+    async def delete_telegram_message(self, chat_id: int, message_id: int) -> bool:
+        import httpx
+        url = f"{self.api_url}/deleteMessage"
+        payload = {"chat_id": chat_id, "message_id": message_id}
+        try:
+            client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
+            if client:
+                r = await client.post(url, json=payload, timeout=10.0)
+                return r.status_code == 200 and bool(r.json().get("ok"))
+            async with httpx.AsyncClient(timeout=10.0) as cl:
+                r = await cl.post(url, json=payload)
+                return r.status_code == 200 and bool(r.json().get("ok"))
+        except Exception as e:
+            self.logger.debug(f"Error deleting Telegram message {message_id}: {e}")
+            return False
+
+    def _get_active_chat_display_title(self, thread_id: Optional[int] = None) -> str:
+        """Returns active dialog/session display title for Reply Keyboard and status messages."""
+        eff_backend, eff_profile, eff_conv = self._get_thread_route(thread_id)
+        if eff_backend == "hermes":
+            if eff_conv:
+                return self._hermes_backend.get_session_title(
+                    eff_conv,
+                    eff_profile,
+                ) or eff_conv[:16]
+            return t("tg.hermes_new_chat")
+        return self.config_manager.get_chat_title(eff_conv)
+
+    def _get_route_agent_label(self, backend_type: str, hermes_profile: str = "") -> str:
+        """Returns localized display label for the active topic agent and profile."""
+        if backend_type == "hermes":
+            return t("tg.status_agent_hermes", profile=hermes_profile or "default")
+        return t("tg.status_agent_antigravity")
+
+    def _format_chat_menu_header(self, backend_type: str, hermes_profile: str = "") -> str:
+        """Returns localized /chat header scoped to the active topic agent and profile."""
+        return t("tg.chat_choose_scoped", agent=self._get_route_agent_label(backend_type, hermes_profile))
+
+    def _build_topic_name(self, thread_id: int, chat_title: str = "") -> str:
+        """Formats a concise Telegram forum topic name with agent, profile, and active dialog title."""
+        eff_backend, eff_profile, _ = self._get_thread_route(thread_id)
+        if eff_backend == "antigravity":
+            prefix = "⚡ Antigravity"
+        elif eff_profile in ("", "default"):
+            prefix = "🤖 Hermes · default"
+        else:
+            prefix = f"💼 Hermes · {eff_profile}"
+        title = " ".join(str(chat_title or "").split()).strip()
+        if title:
+            full = f"{prefix} — {title}"
+            if len(full) > 128:
+                full = full[:127].rstrip() + "…"
+            return full
+        return prefix[:128]
+
+    @staticmethod
+    def _is_topic_deleted_error(err_text: str) -> bool:
+        low = (err_text or "").lower()
+        return any(
+            marker in low
+            for marker in ("message thread not found", "topic_deleted", "topic_id_invalid")
+        )
+
+    def _compact_thread_routes(self, max_size: int = 100) -> None:
+        while len(self._thread_routes) > max_size:
+            oldest_key = next(iter(self._thread_routes))
+            self._thread_routes.pop(oldest_key, None)
+            try:
+                old_tid = int(oldest_key)
+                self._topic_name_cache.pop(old_tid, None)
+                self._topic_rename_cooldowns.pop(old_tid, None)
+                self._topic_rename_locks.pop(old_tid, None)
+            except ValueError:
+                pass
+
+    def _purge_dead_topic(self, thread_id: int) -> bool:
+        tid = int(thread_id)
+        key = str(tid)
+        removed = self._thread_routes.pop(key, None) is not None
+        if self._last_antigravity_thread_id == tid:
+            self._last_antigravity_thread_id = None
+            removed = True
+        self._topic_name_cache.pop(tid, None)
+        self._topic_rename_cooldowns.pop(tid, None)
+        self._topic_rename_locks.pop(tid, None)
+        if removed:
+            self.logger.warning(f"Purged deleted/invalid Telegram topic route #{tid}.")
+            if hasattr(self.config_manager, "update_bridge_config"):
+                self.config_manager.update_bridge_config(
+                    self.bridge_id, {"thread_routes": copy.deepcopy(self._thread_routes)}
+                )
+        return removed
+
+    async def _drain_topic_rename_tasks(self) -> None:
+        pending = list(self._topic_rename_tasks)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    def _schedule_topic_name_sync(
+        self,
+        chat_id: Optional[int],
+        thread_id: Optional[int],
+        chat_title: Optional[str] = None,
+    ) -> Optional[asyncio.Task]:
+        if not chat_id or thread_id is None:
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        task = loop.create_task(self._sync_topic_name(chat_id, thread_id, chat_title=chat_title))
+        self._topic_rename_tasks.add(task)
+
+        def _done(t_obj: asyncio.Task) -> None:
+            self._topic_rename_tasks.discard(t_obj)
+            if not t_obj.cancelled():
+                exc = t_obj.exception()
+                if exc is not None:
+                    self.logger.debug(f"Background topic rename task failed: {exc}")
+
+        task.add_done_callback(_done)
+        return task
+
+    async def _sync_topic_name(
+        self,
+        chat_id: Optional[int],
+        thread_id: Optional[int],
+        chat_title: Optional[str] = None,
+    ) -> None:
+        """Renames a Telegram topic when its agent/profile/dialog context changes (deduplicated, per-topic locked)."""
+        if not chat_id or thread_id is None:
+            return
+        tid = int(thread_id)
+        now_m = time.monotonic()
+        if now_m < self._topic_rename_cooldowns.get(tid, 0.0):
+            return
+        lock = self._topic_rename_locks.get(tid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._lru_set(self._topic_rename_locks, tid, lock, max_size=200)
+        else:
+            self._topic_rename_locks.move_to_end(tid)
+        async with lock:
+            if time.monotonic() < self._topic_rename_cooldowns.get(tid, 0.0):
+                return
+            if chat_title is None:
+                chat_title = await asyncio.to_thread(self._get_active_chat_display_title, tid)
+            new_name = self._build_topic_name(tid, chat_title)
+            if self._topic_name_cache.get(tid) == new_name:
+                return
+            ok, err_desc = await self.edit_forum_topic(chat_id, tid, new_name)
+            if ok:
+                self._lru_set(self._topic_name_cache, tid, new_name, max_size=200)
+                self._topic_rename_cooldowns.pop(tid, None)
+            elif self._is_topic_deleted_error(err_desc):
+                self._purge_dead_topic(tid)
+            elif "429" in (err_desc or ""):
+                m_ra = re.search(r"retry_after=(\d+)", err_desc or "")
+                ra_sec = float(m_ra.group(1)) if m_ra else 30.0
+                self._lru_set(self._topic_rename_cooldowns, tid, time.monotonic() + max(ra_sec, 5.0), max_size=200)
+            else:
+                self._lru_set(self._topic_rename_cooldowns, tid, time.monotonic() + 15.0, max_size=200)
+
+    def get_reply_keyboard(self, thread_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """Builds collapsible Reply Keyboard for quick access in Telegram (None when user hid it)."""
+        if getattr(self, "_reply_kb_hidden", False):
+            return None
+        active_title = self._get_active_chat_display_title(thread_id=thread_id)
         return {
             "keyboard": [
                 [{"text": t("tg.kb_dialog", title=active_title)}, {"text": t("tg.kb_status")}],
                 [{"text": t("tg.kb_remote")}, {"text": t("tg.kb_media")}],
-                [{"text": t("tg.kb_lang")}],
+                [{"text": t("tg.kb_lang")}, {"text": t("tg.kb_hide")}],
             ],
             "resize_keyboard": True,
-            "is_persistent": True
+            "is_persistent": True,
         }
 
     def get_language_menu(self) -> Tuple[str, Dict[str, Any]]:
@@ -983,6 +1605,7 @@ class TelegramBridgeCore:
                 row = []
         if row:
             rows.append(row)
+        rows.append([{"text": t("tg.btn_close"), "callback_data": "hm_close"}])
         text = t("tg.lang_menu_title", current=cur_name)
         return text, {"inline_keyboard": rows}
 
@@ -1191,7 +1814,10 @@ class TelegramBridgeCore:
                 if len(cb_bytes) > 64:
                     cb_data = cb_bytes[:64].decode("utf-8", "ignore")
                 buttons.append([{"text": t("tg.watch_btn_remove_item", name=display_name[:20]), "callback_data": cb_data}])
-            buttons.append([{"text": t("tg.watch_btn_back"), "callback_data": "w_back"}])
+            buttons.append([
+                {"text": t("tg.watch_btn_back"), "callback_data": "w_back"},
+                {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+            ])
         else:
             for t_item in raw_items:
                 name = t_item.get("name", "")
@@ -1219,7 +1845,10 @@ class TelegramBridgeCore:
                 {"text": t("tg.watch_btn_add"), "callback_data": "w_add"},
                 {"text": t("tg.watch_btn_del"), "callback_data": "w_del"}
             ])
-            buttons.append([{"text": t("tg.watch_btn_refresh"), "callback_data": "w_ref"}])
+            buttons.append([
+                {"text": t("tg.watch_btn_refresh"), "callback_data": "w_ref"},
+                {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+            ])
         return {"inline_keyboard": buttons}
 
     async def on_watched_message_received(
@@ -1283,7 +1912,7 @@ class TelegramBridgeCore:
         safe_recipient_name = _sanitize_meta_attr(chat_title or sender_name or sender_username or str(chat_id or sender_id))
         effective_recipient_id = chat_id if chat_id != 0 else sender_id
         if last_msg_id:
-            if len(self._last_watched_msg_id) >= 500:
+            while len(self._last_watched_msg_id) >= 496:
                 self._last_watched_msg_id.pop(next(iter(self._last_watched_msg_id)), None)
             self._last_watched_msg_id[effective_recipient_id] = last_msg_id
             if safe_recipient_name:
@@ -1315,12 +1944,228 @@ class TelegramBridgeCore:
             f"(bot: '{self.bridge_id}', outbox: '{self.outbox_dir}')."
         )
 
-        await self.send_telegram_message(allowed_id, notification)
-        await self.forward_to_agent(allowed_id, agent_prompt, conversation_id=self.active_conversation_id, already_wrapped=True)
+        ag_tid = self._get_antigravity_thread_id()
+        ag_t_kw = self._thread_kw(ag_tid)
+        ag_conv_id = self.config_manager.active_conversation_id or self.active_conversation_id
+        if ag_tid is not None:
+            _b, _p, ag_route_conv = self._get_thread_route(ag_tid)
+            if ag_route_conv:
+                ag_conv_id = ag_route_conv
+        await self.send_telegram_message(allowed_id, notification, **ag_t_kw)
+        await self.forward_to_agent(
+            allowed_id,
+            agent_prompt,
+            conversation_id=ag_conv_id,
+            already_wrapped=True,
+            backend_type="antigravity",
+            **ag_t_kw,
+        )
 
-    def get_inline_chat_menu(self, page: int = 0, view_mode: str = "profiles") -> Dict[str, Any]:
+    def _get_hermes_inline_chat_menu(
+        self,
+        page: int = 0,
+        hermes_profile: Optional[str] = None,
+        active_sid: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Builds Inline Keyboard listing recent Hermes sessions with human-readable titles."""
+        raw_prof = getattr(self, "hermes_profile", "") if hermes_profile is None else str(hermes_profile or "").strip()
+        active_prof = raw_prof or "default"
+        buttons: List[List[Dict[str, str]]] = [
+            [{"text": t("tg.hermes_new_chat_btn"), "callback_data": "h_new"}],
+            [
+                {"text": t("tg.hermes_profile_btn", profile=active_prof), "callback_data": "hp_menu"},
+                {"text": t("tg.hermes_model_btn"), "callback_data": "hm_prov:0"},
+            ],
+        ]
+        sessions = self._hermes_backend.list_sessions(
+            profile=raw_prof,
+            limit=30,
+        )
+        cur_sid = (self.active_conversation_id if active_sid is None else active_sid) or ""
+        per_page = 6
+        total = len(sessions)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = max(0, min(page, total_pages - 1))
+        start = page * per_page
+        end = min(start + per_page, total)
+
+        for sess in sessions[start:end]:
+            sid = sess["session_id"]
+            tok = self._hermes_backend.session_token(sid)
+            self._lru_set(self._hermes_cb_map, tok, (raw_prof or "", sid), max_size=500)
+            prefix = "✅ " if sid == cur_sid else ""
+            cb_data = f"h_sw:{tok}"
+            buttons.append([{"text": f"{prefix}{sess['display_name']}", "callback_data": cb_data}])
+
+        if total_pages > 1:
+            nav_row: List[Dict[str, str]] = []
+            if page > 0:
+                nav_row.append({"text": t("tg.chat_btn_prev"), "callback_data": f"h_page:{page - 1}"})
+            nav_row.append({"text": t("tg.chat_page", cur=page + 1, total=total_pages), "callback_data": "h_page:noop"})
+            if page < total_pages - 1:
+                nav_row.append({"text": t("tg.chat_btn_next"), "callback_data": f"h_page:{page + 1}"})
+            buttons.append(nav_row)
+
+        buttons.append([
+            {"text": t("tg.chat_btn_refresh"), "callback_data": "h_ref"},
+            {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+        ])
+        return {"inline_keyboard": buttons}
+
+    def _get_hermes_profile_menu(self, current_profile: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+        """Builds Inline Keyboard for switching Hermes profiles."""
+        raw_prof = getattr(self, "hermes_profile", "") if current_profile is None else str(current_profile or "").strip()
+        active_prof = raw_prof or "default"
+        profiles = self._hermes_backend.list_profiles()
+        buttons: List[List[Dict[str, str]]] = []
+        row: List[Dict[str, str]] = []
+        for prof in profiles:
+            prefix = "✅ " if prof == active_prof else ""
+            cb = f"hp_sw:{prof}"
+            if len(cb.encode("utf-8")) <= 64:
+                row.append({"text": f"{prefix}{prof}", "callback_data": cb})
+                if len(row) == 2:
+                    buttons.append(row)
+                    row = []
+        if row:
+            buttons.append(row)
+        buttons.append([
+            {"text": t("tg.chat_btn_back"), "callback_data": "h_ref"},
+            {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+        ])
+        return t("tg.hermes_profile_menu", profile=active_prof), {"inline_keyboard": buttons}
+
+    def _get_hermes_provider_menu(self, catalog: Dict[str, Any], page: int = 0, current_profile: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+        """Builds 2-column Inline Keyboard listing Hermes inference providers."""
+        raw_prof = getattr(self, "hermes_profile", "") if current_profile is None else str(current_profile or "").strip()
+        active_prof = raw_prof or "default"
+        cur_prov = str(catalog.get("current_provider") or "-")
+        cur_mod = str(catalog.get("current_model") or "-")
+        providers = list(catalog.get("providers") or [])
+
+        per_page = 10
+        total = len(providers)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = max(0, min(page, total_pages - 1))
+        start = page * per_page
+        end = min(start + per_page, total)
+
+        buttons: List[List[Dict[str, str]]] = []
+        row: List[Dict[str, str]] = []
+        for idx in range(start, end):
+            p = providers[idx]
+            p_name = str(p.get("name") or p.get("slug") or "")
+            count = len(p.get("models") or [])
+            prefix = "✓ " if p.get("is_current") else ""
+            label = f"{prefix}{p_name[:22]} ({count})"
+            row.append({"text": label, "callback_data": f"hm_p:{idx}:0"})
+            if len(row) == 2:
+                buttons.append(row)
+                row = []
+        if row:
+            buttons.append(row)
+
+        if total_pages > 1:
+            nav_row: List[Dict[str, str]] = []
+            if page > 0:
+                nav_row.append({"text": t("tg.chat_btn_prev"), "callback_data": f"hm_prov:{page - 1}"})
+            nav_row.append({"text": t("tg.chat_page", cur=page + 1, total=total_pages), "callback_data": "hm_prov:noop"})
+            if page < total_pages - 1:
+                nav_row.append({"text": t("tg.chat_btn_next"), "callback_data": f"hm_prov:{page + 1}"})
+            buttons.append(nav_row)
+
+        buttons.append([
+            {"text": t("tg.chat_btn_refresh"), "callback_data": "hm_reload"},
+            {"text": t("tg.chat_btn_back"), "callback_data": "h_ref"},
+            {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+        ])
+        text = t("tg.hermes_model_providers_title", profile=active_prof, model=cur_mod, provider=cur_prov)
+        return text, {"inline_keyboard": buttons}
+
+    def _get_hermes_model_menu(self, catalog: Dict[str, Any], prov_idx: int, page: int = 0, current_profile: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+        """Builds paginated Inline Keyboard listing models of a selected Hermes provider."""
+        raw_prof = getattr(self, "hermes_profile", "") if current_profile is None else str(current_profile or "").strip()
+        active_prof = raw_prof or "default"
+        providers = list(catalog.get("providers") or [])
+        if not providers or prov_idx < 0 or prov_idx >= len(providers):
+            return self._get_hermes_provider_menu(catalog, page=0, current_profile=raw_prof)
+
+        p = providers[prov_idx]
+        p_slug = str(p.get("slug") or "")
+        p_name = str(p.get("name") or p_slug)
+        cur_mod = str(catalog.get("current_model") or "-")
+        models = list(p.get("models") or [])
+
+        per_page = 8
+        total = len(models)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = max(0, min(page, total_pages - 1))
+        start = page * per_page
+        end = min(start + per_page, total)
+
+        buttons: List[List[Dict[str, str]]] = []
+        for mod_id in models[start:end]:
+            tok = self._hermes_backend.session_token(f"{raw_prof or 'default'}|{p_slug}|{mod_id}")
+            self._lru_set(self._hermes_model_cb_map, tok, (raw_prof or "", p_slug, mod_id), max_size=500)
+            prefix = "✓ " if (mod_id == cur_mod and p.get("is_current")) else ""
+            disp = mod_id if len(mod_id) <= 36 else (mod_id[:35] + "…")
+            buttons.append([{"text": f"{prefix}{disp}", "callback_data": f"hm_set:{tok}"}])
+
+        if total_pages > 1:
+            nav_row: List[Dict[str, str]] = []
+            if page > 0:
+                nav_row.append({"text": t("tg.chat_btn_prev"), "callback_data": f"hm_p:{prov_idx}:{page - 1}"})
+            nav_row.append({"text": t("tg.chat_page", cur=page + 1, total=total_pages), "callback_data": "hm_prov:noop"})
+            if page < total_pages - 1:
+                nav_row.append({"text": t("tg.chat_btn_next"), "callback_data": f"hm_p:{prov_idx}:{page + 1}"})
+            buttons.append(nav_row)
+
+        buttons.append([
+            {"text": t("tg.chat_btn_back"), "callback_data": "hm_prov:0"},
+            {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+        ])
+        text = t("tg.hermes_model_list_title", provider=p_name, profile=active_prof, model=cur_mod)
+        return text, {"inline_keyboard": buttons}
+
+    def _get_topics_menu(self, thread_id: Optional[int] = None) -> Tuple[str, Dict[str, Any]]:
+        """Builds inline menu for configuring Telegram Topics (Threaded Mode) multi-agent routing."""
+        eff_backend, eff_profile, _ = self._get_thread_route(thread_id)
+        if isinstance(thread_id, int) and thread_id > 0:
+            target_label = "Antigravity" if eff_backend == "antigravity" else f"Hermes ({eff_profile or 'default'})"
+            route_info = f"• ID: `{thread_id}` → `{target_label}`"
+        else:
+            default_label = "Antigravity" if getattr(self, "backend_type", "antigravity") == "antigravity" else f"Hermes ({getattr(self, 'hermes_profile', '') or 'default'})"
+            route_info = f"• Default: `{default_label}`"
+
+        buttons: List[List[Dict[str, str]]] = [
+            [{"text": t("tg.topics_auto_btn"), "callback_data": "tp_auto"}],
+        ]
+        if isinstance(thread_id, int) and thread_id > 0:
+            buttons.append([{"text": t("tg.topics_bind_ag_btn"), "callback_data": "tp_bind:antigravity"}])
+            for prof in self._hermes_backend.list_profiles():
+                cb = f"tp_bind:hermes:{prof}"
+                if len(cb.encode("utf-8")) <= 64:
+                    buttons.append([{"text": t("tg.topics_bind_hermes_btn", profile=prof), "callback_data": cb}])
+        buttons.append([{"text": t("tg.btn_close"), "callback_data": "hm_close"}])
+        return t("tg.topics_menu_title", route_info=route_info), {"inline_keyboard": buttons}
+
+    def get_inline_chat_menu(
+        self,
+        page: int = 0,
+        view_mode: str = "profiles",
+        backend_type: Optional[str] = None,
+        hermes_profile: Optional[str] = None,
+        active_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Builds interactive Inline Keyboard listing available chat profiles with checkmark on active chat."""
-        active_id = self.active_conversation_id or self.config.active_conversation_id
+        eff_backend = (backend_type or getattr(self, "backend_type", "antigravity") or "antigravity").strip().lower()
+        if eff_backend == "hermes":
+            return self._get_hermes_inline_chat_menu(
+                page=page,
+                hermes_profile=hermes_profile,
+                active_sid=active_id,
+            )
+        cur_active_id = (self.active_conversation_id or self.config.active_conversation_id) if active_id is None else (active_id or self.config.active_conversation_id)
         buttons = []
         
         if view_mode == "profiles":
@@ -1328,9 +2173,9 @@ class TelegramBridgeCore:
             pinned_ids = {p.get("conversation_id") for p in profiles}
             
             # Button for the currently active chat if not in pinned
-            if active_id and active_id not in pinned_ids:
-                active_title = self.config_manager.get_chat_title(active_id)
-                cb_pin_cur = f"c_pin:{active_id}"
+            if cur_active_id and cur_active_id not in pinned_ids:
+                active_title = self.config_manager.get_chat_title(cur_active_id)
+                cb_pin_cur = f"c_pin:{cur_active_id}"
                 if len(cb_pin_cur.encode("utf-8")) <= 64:
                     buttons.append([{"text": t("tg.chat_pin_current", title=active_title[:24]), "callback_data": cb_pin_cur}])
             
@@ -1341,7 +2186,7 @@ class TelegramBridgeCore:
                 
                 # Emoji deduplication
                 display_name = name if (icon and name.startswith(icon)) else f"{icon} {name}"
-                prefix = "✅ " if uuid_str == active_id else ""
+                prefix = "✅ " if uuid_str == cur_active_id else ""
                 btn_text = f"{prefix}{display_name}"
                 
                 # Strict 64-byte callback_data limit
@@ -1357,7 +2202,10 @@ class TelegramBridgeCore:
             
             cb_all = f"c_view:all:{page}"
             if len(cb_all.encode("utf-8")) <= 64:
-                buttons.append([{"text": t("tg.chat_btn_all"), "callback_data": cb_all}])
+                buttons.append([
+                    {"text": t("tg.chat_btn_all"), "callback_data": cb_all},
+                    {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+                ])
                 
         elif view_mode == "unpin":
             profiles = self.config.get_chat_profiles()
@@ -1367,7 +2215,10 @@ class TelegramBridgeCore:
                 cb_unpin = f"c_unpin:{uuid_str}"
                 if len(cb_unpin.encode("utf-8")) <= 64:
                     buttons.append([{"text": t("tg.chat_btn_unpin_item", name=name), "callback_data": cb_unpin}])
-            buttons.append([{"text": t("tg.chat_btn_back"), "callback_data": "c_view:prof"}])
+            buttons.append([
+                {"text": t("tg.chat_btn_back"), "callback_data": "c_view:prof"},
+                {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+            ])
             
         elif view_mode == "pin_list":
             conversations = self.config_manager.get_known_conversations()
@@ -1380,7 +2231,10 @@ class TelegramBridgeCore:
                 cb_pin = f"c_pin:{cid}"
                 if len(cb_pin.encode("utf-8")) <= 64:
                     buttons.append([{"text": f"📌 {title}", "callback_data": cb_pin}])
-            buttons.append([{"text": t("tg.chat_btn_back"), "callback_data": "c_view:prof"}])
+            buttons.append([
+                {"text": t("tg.chat_btn_back"), "callback_data": "c_view:prof"},
+                {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+            ])
                 
         elif view_mode == "all":
             conversations = self.config_manager.get_known_conversations()
@@ -1395,7 +2249,7 @@ class TelegramBridgeCore:
             for c in conversations[start:end]:
                 cid = c.get("conversation_id", "")
                 display = c.get("display_name", f"📁 {cid[:8]}")
-                prefix = "✅ " if cid == active_id else ""
+                prefix = "✅ " if cid == cur_active_id else ""
                 btn_text = f"{prefix}{display}"
                 cb_data = f"c_sw:{cid}"
                 if len(cb_data.encode("utf-8")) <= 64:
@@ -1418,7 +2272,10 @@ class TelegramBridgeCore:
                 
             cb_prof = "c_view:prof"
             if len(cb_prof.encode("utf-8")) <= 64:
-                buttons.append([{"text": t("tg.chat_btn_back"), "callback_data": cb_prof}])
+                buttons.append([
+                    {"text": t("tg.chat_btn_back"), "callback_data": cb_prof},
+                    {"text": t("tg.btn_close"), "callback_data": "hm_close"},
+                ])
             
         return {"inline_keyboard": buttons}
 
@@ -1592,7 +2449,22 @@ class TelegramBridgeCore:
             try:
                 update = await self.inbound_queue.get()
                 try:
-                    await self.process_update(update)
+                    msg_txt = ((update.get("message") or {}).get("text") or "").strip().split(" ")[0].split("@")[0].lower()
+                    cb_data = ((update.get("callback_query") or {}).get("data") or "")
+                    if msg_txt == "/model" or cb_data == "hm_reload" or cb_data.startswith(("hm_prov:", "hm_p:", "hm_set:")):
+                        task = asyncio.create_task(self.process_update(update))
+                        self.background_tasks.add(task)
+
+                        def _on_bg_done(t_obj: asyncio.Task) -> None:
+                            self.background_tasks.discard(t_obj)
+                            if not t_obj.cancelled():
+                                exc = t_obj.exception()
+                                if exc is not None:
+                                    self.logger.error(f"Background update task error: {exc}")
+
+                        task.add_done_callback(_on_bg_done)
+                    else:
+                        await self.process_update(update)
                 except Exception as e:
                     self.logger.error(f"Error processing update: {e}")
                 finally:
@@ -1609,11 +2481,26 @@ class TelegramBridgeCore:
         while self._running:
             try:
                 now = time.time()
+                to_remove_topics = []
+                sent_chats: Set[int] = set()
+                for (cid, tid), entry in list(self._thinking_topic_tasks.items()):
+                    if now - float(entry.get("started", 0.0)) > timeout_seconds:
+                        to_remove_topics.append((cid, tid))
+                    else:
+                        sent_chats.add(cid)
+                        async with self._typing_semaphore:
+                            success = await self.send_chat_action(cid, "typing", **self._thread_kw(tid))
+                            if not success:
+                                self.logger.debug(f"Failed to send typing action to {cid} (thread={tid})")
+
+                for key in to_remove_topics:
+                    self._mark_thinking_done(key[0], key[1])
+
                 to_remove = []
                 for chat_id, start_time in list(self._thinking_chats.items()):
                     if now - start_time > timeout_seconds:
                         to_remove.append(chat_id)
-                    else:
+                    elif chat_id not in sent_chats:
                         async with self._typing_semaphore:
                             success = await self.send_chat_action(chat_id, "typing")
                             if not success:
@@ -1621,6 +2508,8 @@ class TelegramBridgeCore:
                 
                 for chat_id in to_remove:
                     self._thinking_chats.pop(chat_id, None)
+                    for k in [tk for tk in self._thinking_topic_tasks if tk[0] == chat_id]:
+                        self._thinking_topic_tasks.pop(k, None)
 
                 # Check and terminate abandoned/stale streaming sessions (>90s inactive)
                 now_mono = time.monotonic()
@@ -1632,13 +2521,16 @@ class TelegramBridgeCore:
                             stale_chats.append((cid, sess))
                             self._stream_sessions.pop(cid, None)
 
-                for cid, sess in stale_chats:
-                    self._thinking_chats.pop(cid, None)
-                    self.logger.warning(f"Terminating abandoned streaming session for chat {cid} (>90s inactivity)")
+                for stream_key, sess in stale_chats:
+                    if isinstance(stream_key, tuple) and len(stream_key) == 2:
+                        self._mark_thinking_done(stream_key[0], stream_key[1])
+                    else:
+                        self._thinking_chats.pop(stream_key, None)
+                    self.logger.warning(f"Terminating abandoned streaming session for {stream_key} (>90s inactivity)")
                     try:
                         await sess.push_chunk("\n\n⚠️ _[Генерация прервана по таймауту]_", is_final=True)
                     except Exception as e:
-                        self.logger.warning(f"Error terminating stale stream session for {cid}: {e}")
+                        self.logger.warning(f"Error terminating stale stream session for {stream_key}: {e}")
 
             except asyncio.CancelledError:
                 break
@@ -1680,11 +2572,15 @@ class TelegramBridgeCore:
             now = time.time()
             if now - self.last_unauth_log.get(user_id, 0) > 60:
                 self.logger.warning(f"Unauthorized access attempt from user_id={user_id}")
-                self.last_unauth_log[user_id] = now
+                self._lru_set(self.last_unauth_log, user_id, now, max_size=1000)
             # Silent Drop: Do not respond to unauthorized users
             return
 
         if cb:
+            cb_chat_type = (cb.get("message") or {}).get("chat", {}).get("type")
+            if cb_chat_type and cb_chat_type != "private":
+                self.logger.warning(f"Ignored callback from non-private chat: {cb_chat_type} (chat_id={chat_id})")
+                return
             await self.handle_callback_query(cb)
             return
 
@@ -1696,26 +2592,37 @@ class TelegramBridgeCore:
             self.logger.warning(f"Ignored message from non-private chat: {chat_type} (chat_id={chat_id})")
             return
 
+        thread_id = self._norm_thread_id(msg.get("message_thread_id"))
+        t_kw = self._thread_kw(thread_id)
+        route_backend, route_profile, route_conv_id = self._get_thread_route(thread_id)
+        route_is_overridden = thread_id is not None and str(thread_id) in self._thread_routes
+
         # Trigger typing indicator
-        self._thinking_chats[chat_id] = time.time()
+        self._mark_thinking_start(chat_id, thread_id)
         async with self._typing_semaphore:
-            await self.send_chat_action(chat_id, "typing")
+            await self.send_chat_action(chat_id, "typing", **t_kw)
 
         text = msg.get("text", "")
 
         # Notify LocalGatewayServer of inbound message for MCP wait_next_message listeners (v1.0.3: only genuine text prompts)
         has_media = any(k in msg for k in ("voice", "photo", "video", "document"))
         stripped_text = text.strip()
+        cmd_word = stripped_text.split()[0].split("@")[0].lower() if stripped_text else ""
         is_menu_cmd = (
-            stripped_text.startswith(("/start", "/status", "/watch", "/chat", "/lang", "/remote", "/пульт", "/player", "/music", "/музыка", "/movies", "/media", "/фильмы"))
+            cmd_word in {
+                "/start", "/status", "/watch", "/chat", "/profile", "/model",
+                "/topics", "/kb", "/update", "/lang", "/remote", "/пульт",
+                "/player", "/music", "/музыка", "/movies", "/media", "/фильмы",
+            }
             or stripped_text in (
                 all_translations("tg.kb_status")
                 | all_translations("tg.kb_remote")
                 | all_translations("tg.kb_media")
                 | all_translations("tg.kb_lang")
-                | {"📊 Статус моста", "👁️ Мониторинг", "🔀 Сменить чат Antigravity", "🔀 Сменить диалог", "🎵 Музыка", "/remote", "/пульт", "/player", "/music", "/музыка", "/movies", "/media", "/фильмы", "/lang"}
+                | all_translations("tg.kb_hide")
+                | {"📊 Статус моста", "👁️ Мониторинг", "🔀 Сменить чат Antigravity", "🔀 Сменить диалог", "🎵 Музыка"}
             )
-            or stripped_text.startswith(("💬 Диалог:", "💬 Chat:", "💬 Dialog:", "💬 Діалог:"))
+            or stripped_text.startswith(("💬 Диалог:", "💬 Chat:", "💬 Dialog:", "💬 Діалог:", "💬 对话："))
         )
         if getattr(self, "gateway_server", None) and text and not has_media and not is_menu_cmd:
             try:
@@ -1728,6 +2635,7 @@ class TelegramBridgeCore:
                         "text": text,
                         "message_type": "text",
                         "message_id": msg.get("message_id"),
+                        "message_thread_id": thread_id,
                         "date": msg.get("date"),
                         "timestamp": time.time(),
                     }
@@ -1735,7 +2643,7 @@ class TelegramBridgeCore:
             except Exception as e_gw:
                 self.logger.debug(f"Could not notify gateway_server of inbound message: {e_gw}")
 
-        job_conversation_id = self.conversation_id
+        job_conversation_id = route_conv_id if route_is_overridden else self.conversation_id
 
         # Interactive dialog state handling (TTL 120s)
         if chat_id in self._dialog_states:
@@ -1748,62 +2656,82 @@ class TelegramBridgeCore:
                 target_str = parts[0] if parts else text.strip()
                 keywords = parts[1:] if len(parts) > 1 else []
                 await self._add_and_autoresolve_watch_target(chat_id, target_str, keywords)
-                self._thinking_chats.pop(chat_id, None)
+                self._mark_thinking_done(chat_id, thread_id)
                 return
 
-        if text.startswith("/watch add"):
-            arg_str = text[len("/watch add"):].strip()
-            if arg_str:
-                parts = [p.strip() for p in arg_str.split(",") if p.strip()]
-                target_str = parts[0]
-                keywords = parts[1:] if len(parts) > 1 else []
-                await self._add_and_autoresolve_watch_target(chat_id, target_str, keywords)
-            else:
-                self._dialog_states[chat_id] = {"action": "await_target_input", "ts": time.time()}
-                prompt_text = t("tg.watch_prompt_input")
-                cancel_kb = {"inline_keyboard": [[{"text": t("tg.watch_btn_cancel"), "callback_data": "w_back"}]]}
-                await self.send_telegram_message(chat_id, prompt_text, reply_markup=cancel_kb)
-            self._thinking_chats.pop(chat_id, None)
-            return
-
-        elif text.startswith("/watch del") or text.startswith("/watch rm"):
-            arg_str = text.split(maxsplit=2)[-1].strip() if len(text.split()) > 2 else ""
-            if arg_str:
-                if self.config_manager.remove_watched_target(arg_str, bridge_id=self.bridge_id):
-                    menu = self.get_watch_menu()
-                    await self.send_telegram_message(chat_id, t("tg.watch_removed", name=arg_str), reply_markup=menu)
+        if cmd_word == "/watch" and len(stripped_text.split()) >= 2 and stripped_text.split()[1].lower() in ("add", "del", "rm"):
+            if route_backend == "hermes":
+                await self.send_telegram_message(chat_id, t("tg.watch_antigravity_only"), **t_kw)
+                self._mark_thinking_done(chat_id, thread_id)
+                return
+            sub_cmd = stripped_text.split()[1].lower()
+            arg_str = stripped_text.split(None, 2)[2].strip() if len(stripped_text.split(None, 2)) > 2 else ""
+            if sub_cmd == "add":
+                if arg_str:
+                    parts = [p.strip() for p in arg_str.split(",") if p.strip()]
+                    target_str = parts[0]
+                    keywords = parts[1:] if len(parts) > 1 else []
+                    await self._add_and_autoresolve_watch_target(chat_id, target_str, keywords)
                 else:
-                    await self.send_telegram_message(chat_id, t("tg.watch_not_found", name=arg_str))
+                    self._dialog_states[chat_id] = {"action": "await_target_input", "ts": time.time()}
+                    prompt_text = t("tg.watch_prompt_input")
+                    cancel_kb = {"inline_keyboard": [[{"text": t("tg.watch_btn_cancel"), "callback_data": "w_back"}]]}
+                    await self.send_telegram_message(chat_id, prompt_text, reply_markup=cancel_kb, **t_kw)
             else:
-                menu = self.get_watch_menu(view_mode="delete")
-                await self.send_telegram_message(chat_id, t("tg.watch_choose_delete"), reply_markup=menu)
-            self._thinking_chats.pop(chat_id, None)
+                if arg_str:
+                    if self.config_manager.remove_watched_target(arg_str, bridge_id=self.bridge_id):
+                        menu = self.get_watch_menu()
+                        await self.send_telegram_message(chat_id, t("tg.watch_removed", name=arg_str), reply_markup=menu, **t_kw)
+                    else:
+                        await self.send_telegram_message(chat_id, t("tg.watch_not_found", name=arg_str), **t_kw)
+                else:
+                    menu = self.get_watch_menu(view_mode="delete")
+                    await self.send_telegram_message(chat_id, t("tg.watch_choose_delete"), reply_markup=menu, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text == "/start":
+        elif cmd_word == "/start":
             cur_code = get_language()
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
             welcome = t(
                 "tg.welcome",
-                version="1.5.0",
+                version=APP_VERSION,
                 bridge_name=self.bridge_name,
                 user_id=user_id,
                 status=self.status.value,
                 session_id=job_conversation_id or t("tg.session_autodiscover"),
                 lang_name=lang_name,
             )
-            await self.send_telegram_message(chat_id, welcome, reply_markup=self.get_reply_keyboard())
-            self._thinking_chats.pop(chat_id, None)
+            kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+            await self.send_telegram_message(chat_id, welcome, reply_markup=kb, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text in ({"/status", "📊 Статус моста"} | all_translations("tg.kb_status")):
+        elif cmd_word == "/status" or stripped_text in ({"📊 Статус моста"} | all_translations("tg.kb_status")):
             gw_port = getattr(self.config_manager, "gateway_port", 41782)
             cur_code = get_language()
             lang_name = SUPPORTED_LANGUAGES.get(cur_code, cur_code)
+            agent_label = self._get_route_agent_label(route_backend, route_profile)
+            chat_title = await asyncio.to_thread(self._get_active_chat_display_title, thread_id)
+            self._schedule_topic_name_sync(chat_id, thread_id, chat_title=chat_title)
+            model_line = ""
+            if route_backend == "hermes":
+                active_prof = route_profile or "default"
+                prov, mod = await asyncio.to_thread(
+                    self._hermes_backend.get_current_model_info,
+                    route_profile,
+                )
+                model_line = t(
+                    "tg.status_model_line",
+                    model=mod or "-",
+                    provider=prov or "-",
+                )
             st = t(
                 "tg.status_text",
-                version="1.5.0",
-                bridge_name=self.bridge_name,
+                version=APP_VERSION,
+                agent=agent_label,
+                chat_title=chat_title,
+                model_line=model_line,
                 status=self.status.value,
                 session_id=job_conversation_id or t("tg.session_unset"),
                 port=gw_port,
@@ -1811,67 +2739,141 @@ class TelegramBridgeCore:
                 lang_name=lang_name,
                 outbox_dir=self.outbox_dir,
             )
-            upd_kb = {
-                "inline_keyboard": [
-                    [{"text": t("tg.btn_check_updates"), "callback_data": "upd_check"}],
-                    [{"text": t("tg.btn_lang", code=cur_code.upper()), "callback_data": "lang_menu"}],
-                ]
-            }
-            await self.send_telegram_message(chat_id, st, reply_markup=upd_kb)
-            self._thinking_chats.pop(chat_id, None)
+            kb_btn_text = t("tg.btn_toggle_kb_show") if getattr(self, "_reply_kb_hidden", False) else t("tg.btn_toggle_kb_hide")
+            upd_rows = [
+                [{"text": t("tg.btn_check_updates"), "callback_data": "upd_check"}],
+                [
+                    {"text": t("tg.btn_lang", code=cur_code.upper()), "callback_data": "lang_menu"},
+                    {"text": kb_btn_text, "callback_data": "kb_toggle"},
+                ],
+                [{"text": t("tg.btn_topics"), "callback_data": "tp_menu"}],
+                [{"text": t("tg.btn_close"), "callback_data": "hm_close"}],
+            ]
+            if route_backend == "hermes":
+                active_prof = route_profile or "default"
+                upd_rows.insert(0, [
+                    {"text": t("tg.hermes_profile_btn", profile=active_prof), "callback_data": "hp_menu"},
+                    {"text": t("tg.hermes_model_btn"), "callback_data": "hm_prov:0"},
+                ])
+            upd_kb = {"inline_keyboard": upd_rows}
+            await self.send_telegram_message(chat_id, st, reply_markup=upd_kb, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text == "/update":
+        elif cmd_word == "/topics":
+            tp_text, tp_kb = self._get_topics_menu(thread_id=thread_id)
+            await self.send_telegram_message(chat_id, tp_text, reply_markup=tp_kb, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
+            return
+
+        elif cmd_word == "/update":
             updater = getattr(self.app, "updater", None) if hasattr(self, "app") and self.app else None
             if updater:
                 try:
                     info = await updater.check_for_updates_async(manual=True)
                     if info:
                         text_upd, markup_upd = updater.format_telegram_notification(info)
-                        await self.send_telegram_message(chat_id, text_upd, reply_markup=markup_upd)
+                        await self.send_telegram_message(chat_id, text_upd, reply_markup=markup_upd, **t_kw)
                     else:
-                        await self.send_telegram_message(chat_id, t("updater.up_to_date_msg", version=updater.current_version))
+                        await self.send_telegram_message(chat_id, t("updater.up_to_date_msg", version=updater.current_version), **t_kw)
                 except Exception as upd_err:
-                    await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err))
+                    await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err), **t_kw)
             else:
-                await self.send_telegram_message(chat_id, t("updater.not_init"))
-            self._thinking_chats.pop(chat_id, None)
+                await self.send_telegram_message(chat_id, t("updater.not_init"), **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text == "/lang" or stripped_text in all_translations("tg.kb_lang"):
+        elif cmd_word == "/profile":
+            if route_backend != "hermes":
+                await self.send_telegram_message(chat_id, t("tg.hermes_only_cmd"), **t_kw)
+            else:
+                prof_text, prof_kb = self._get_hermes_profile_menu(current_profile=route_profile)
+                await self.send_telegram_message(chat_id, prof_text, reply_markup=prof_kb, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
+            return
+
+        elif cmd_word == "/model":
+            if route_backend != "hermes":
+                await self.send_telegram_message(chat_id, t("tg.hermes_only_cmd"), **t_kw)
+            else:
+                active_prof = route_profile or "default"
+                await self.send_telegram_message(chat_id, t("tg.hermes_model_loading", profile=active_prof), **t_kw)
+                catalog = await self._hermes_backend.get_model_catalog(profile=route_profile)
+                self._hermes_model_cache[active_prof] = catalog
+                if catalog.get("ok"):
+                    m_text, m_kb = self._get_hermes_provider_menu(catalog, page=0, current_profile=route_profile)
+                    await self.send_telegram_message(chat_id, m_text, reply_markup=m_kb, **t_kw)
+                else:
+                    await self.send_telegram_message(chat_id, t("tg.hermes_err", error=catalog.get("error", "Catalog error")), **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
+            return
+
+        elif cmd_word == "/kb" or stripped_text in all_translations("tg.kb_hide"):
+            if stripped_text in all_translations("tg.kb_hide"):
+                self._reply_kb_hidden = True
+            else:
+                self._reply_kb_hidden = not getattr(self, "_reply_kb_hidden", False)
+            if hasattr(self.config_manager, "update_bridge_config"):
+                self.config_manager.update_bridge_config(self.bridge_id, {"hide_reply_keyboard": self._reply_kb_hidden})
+            if self._reply_kb_hidden:
+                await self.send_telegram_message(chat_id, t("tg.kb_hidden_msg"), reply_markup={"remove_keyboard": True}, **t_kw)
+            else:
+                kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+                await self.send_telegram_message(chat_id, t("tg.kb_shown_msg"), reply_markup=kb, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
+            return
+
+        elif cmd_word == "/lang" or stripped_text in all_translations("tg.kb_lang"):
             lang_text, lang_markup = self.get_language_menu()
-            await self.send_telegram_message(chat_id, lang_text, reply_markup=lang_markup)
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, lang_text, reply_markup=lang_markup, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text == "/watch" or stripped_text == "👁️ Мониторинг":
+        elif cmd_word == "/watch" or stripped_text == "👁️ Мониторинг":
+            if route_backend == "hermes":
+                await self.send_telegram_message(chat_id, t("tg.watch_antigravity_only"), **t_kw)
+                self._mark_thinking_done(chat_id, thread_id)
+                return
             menu = self.get_watch_menu()
-            await self.send_telegram_message(chat_id, t("tg.watch_menu_title"), reply_markup=menu)
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.watch_menu_title"), reply_markup=menu, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text.startswith(("💬 Диалог:", "💬 Chat:", "💬 Dialog:", "💬 Діалог:")) or stripped_text in ["/chat", "🔀 Сменить чат Antigravity", "🔀 Сменить диалог"]:
-            menu = self.get_inline_chat_menu()
-            await self.send_telegram_message(chat_id, t("tg.chat_choose"), reply_markup=menu)
-            self._thinking_chats.pop(chat_id, None)
+        elif stripped_text.startswith(("💬 Диалог:", "💬 Chat:", "💬 Dialog:", "💬 Діалог:", "💬 对话：")) or cmd_word == "/chat" or stripped_text in ["🔀 Сменить чат Antigravity", "🔀 Сменить диалог"]:
+            if route_is_overridden:
+                menu = self.get_inline_chat_menu(
+                    backend_type=route_backend,
+                    hermes_profile=route_profile,
+                    active_id=route_conv_id,
+                )
+            else:
+                menu = self.get_inline_chat_menu()
+            self._schedule_topic_name_sync(chat_id, thread_id)
+            await self.send_telegram_message(
+                chat_id,
+                self._format_chat_menu_header(route_backend, route_profile),
+                reply_markup=menu,
+                **t_kw,
+            )
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text in ({"/remote", "/пульт", "/player"} | all_translations("tg.kb_remote")):
+        elif cmd_word in {"/remote", "/пульт", "/player"} or stripped_text in all_translations("tg.kb_remote"):
             remote_text, markup = await asyncio.to_thread(self.get_universal_remote_view, None)
-            await self.send_telegram_message(chat_id, remote_text, reply_markup=markup)
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, remote_text, reply_markup=markup, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text in ["/music", "/музыка", "🎵 Музыка"]:
+        elif cmd_word in {"/music", "/музыка"} or stripped_text == "🎵 Музыка":
             remote_text, markup = await asyncio.to_thread(self.get_universal_remote_view, "music")
-            await self.send_telegram_message(chat_id, remote_text, reply_markup=markup)
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, remote_text, reply_markup=markup, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
-        elif stripped_text in ({"/movies", "/media", "/фильмы"} | all_translations("tg.kb_media")):
+        elif cmd_word in {"/movies", "/media", "/фильмы"} or stripped_text in all_translations("tg.kb_media"):
             lib_text, lib_markup = await asyncio.to_thread(self.get_media_library_view, None, 1)
-            await self.send_telegram_message(chat_id, lib_text, reply_markup=lib_markup)
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, lib_text, reply_markup=lib_markup, **t_kw)
+            self._mark_thinking_done(chat_id, thread_id)
             return
 
         # Direct addition of media folder from chat text (e.g. "D:\Movies" or "/add_media D:\Movies")
@@ -1887,36 +2889,56 @@ class TelegramBridgeCore:
                 await self.send_telegram_message(
                     chat_id,
                     t("tg.media_dir_connected", path=target_dir, listing=lib_text),
-                    reply_markup=lib_markup
+                    reply_markup=lib_markup,
+                    **t_kw,
                 )
-                self._thinking_chats.pop(chat_id, None)
+                self._mark_thinking_done(chat_id, thread_id)
                 return
+
+        extra_route_kw: Dict[str, Any] = {}
+        if route_is_overridden or thread_id:
+            extra_route_kw = {
+                "message_thread_id": thread_id,
+                "backend_type": route_backend,
+                "hermes_profile": route_profile,
+            }
 
         if "voice" in msg:
             voice = msg["voice"]
             file_id = voice.get("file_id")
-            await self.handle_incoming_voice(chat_id, file_id, conversation_id=job_conversation_id)
+            await self.handle_incoming_voice(chat_id, file_id, conversation_id=job_conversation_id, **extra_route_kw)
             return
 
         if "photo" in msg:
             photos = msg["photo"]
             if photos:
                 largest = photos[-1]
-                await self.handle_incoming_photo(chat_id, largest, caption=msg.get("caption", ""), conversation_id=job_conversation_id)
+                await self.handle_incoming_photo(chat_id, largest, caption=msg.get("caption", ""), conversation_id=job_conversation_id, **extra_route_kw)
                 return
 
         if "video" in msg:
             video = msg["video"]
-            await self.handle_incoming_video(chat_id, video, caption=msg.get("caption", ""), conversation_id=job_conversation_id)
+            await self.handle_incoming_video(chat_id, video, caption=msg.get("caption", ""), conversation_id=job_conversation_id, **extra_route_kw)
             return
 
         if "document" in msg:
             doc = msg["document"]
-            await self.handle_incoming_document(chat_id, doc, caption=msg.get("caption", ""), conversation_id=job_conversation_id)
+            await self.handle_incoming_document(chat_id, doc, caption=msg.get("caption", ""), conversation_id=job_conversation_id, **extra_route_kw)
             return
 
         if text:
-            await self.forward_to_agent(chat_id, text, conversation_id=job_conversation_id)
+            if route_backend == "hermes":
+                self._spawn_hermes_prompt_task(
+                    chat_id=chat_id,
+                    text=text,
+                    profile=route_profile,
+                    session_id=job_conversation_id,
+                    thread_id=thread_id,
+                )
+            elif extra_route_kw:
+                await self.forward_to_agent(chat_id, text, conversation_id=job_conversation_id, **extra_route_kw)
+            else:
+                await self.forward_to_agent(chat_id, text, conversation_id=job_conversation_id)
 
     async def handle_callback_query(self, cb: Dict[str, Any]) -> None:
         callback_id = cb.get("id")
@@ -1924,8 +2946,31 @@ class TelegramBridgeCore:
         message = cb.get("message", {})
         chat_id = message.get("chat", {}).get("id")
         message_id = message.get("message_id")
+        thread_id = self._norm_thread_id(message.get("message_thread_id"))
+        t_kw = self._thread_kw(thread_id)
+        route_backend, route_profile, route_conv_id = self._get_thread_route(thread_id)
+        route_is_overridden = thread_id is not None and str(thread_id) in self._thread_routes
 
         if not callback_id or not callback_data:
+            return
+
+        # Defense-in-depth fail-closed authorization check across callback handlers
+        # (process_update enforces full fail-closed auth even when 'from' is absent)
+        allowed_id = getattr(self.config_manager, "allowed_user_id", None)
+        cb_from_id = (cb.get("from") or {}).get("id")
+        if (
+            isinstance(allowed_id, int)
+            and not isinstance(allowed_id, bool)
+            and allowed_id > 0
+            and cb_from_id is not None
+        ):
+            if cb_from_id != allowed_id or (chat_id is not None and chat_id != allowed_id):
+                await self.answer_callback_query(callback_id, t("tg.unauthorized_action"))
+                return
+
+        # Guard inline watch callbacks inside Hermes topics
+        if callback_data.startswith("w_") and route_backend == "hermes":
+            await self.answer_callback_query(callback_id, t("tg.watch_antigravity_only"), show_alert=True)
             return
 
         # Language selector callbacks (v1.4.0)
@@ -1970,10 +3015,12 @@ class TelegramBridgeCore:
                     await self.edit_message_reply_markup(chat_id, message_id, lang_markup)
                 await self.answer_callback_query(callback_id, t("tg.lang_changed_toast", lang_name=lang_name))
                 if chat_id:
+                    kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
                     await self.send_telegram_message(
                         chat_id,
                         t("tg.lang_changed_msg", lang_name=lang_name),
-                        reply_markup=self.get_reply_keyboard(),
+                        reply_markup=kb,
+                        **t_kw,
                     )
                 if self.gui_queue:
                     self.gui_queue.put(("language_changed", target_lang))
@@ -2383,7 +3430,7 @@ class TelegramBridgeCore:
             }
             prompt_text = t("tg.watch_prompt_full")
             cancel_kb = {"inline_keyboard": [[{"text": t("tg.watch_btn_cancel"), "callback_data": "w_back"}]]}
-            await self.send_telegram_message(chat_id, prompt_text, reply_markup=cancel_kb)
+            await self.send_telegram_message(chat_id, prompt_text, reply_markup=cancel_kb, **t_kw)
             await self.answer_callback_query(callback_id, t("tg.watch_await_input_toast"))
             return
 
@@ -2419,7 +3466,8 @@ class TelegramBridgeCore:
                     await self.send_telegram_message(
                         chat_id,
                         t("tg.watch_picked_msg", name=t_name, full_name=c["full_name"], user_hint=u_str, chat_id=c["chat_id"]),
-                        reply_markup=self.get_watch_menu()
+                        reply_markup=self.get_watch_menu(),
+                        **t_kw,
                     )
                     if chat_id and message_id:
                         try:
@@ -2684,10 +3732,10 @@ class TelegramBridgeCore:
                     self._pending_drafts.pop(draft_id, None)
                 if is_reaction and hasattr(watcher, "send_reaction_threadsafe"):
                     await self.send_telegram_message(
-                        chat_id, t("tg.draft_react_done", emoji=clean_text, target=target_label)
+                        chat_id, t("tg.draft_react_done", emoji=clean_text, target=target_label), **t_kw
                     )
                 else:
-                    await self.send_telegram_message(chat_id, t("tg.draft_msg_done", target=target_label))
+                    await self.send_telegram_message(chat_id, t("tg.draft_msg_done", target=target_label), **t_kw)
                 if chat_id and message_id:
                     try:
                         await self.edit_message_reply_markup(chat_id, message_id, None)
@@ -2699,7 +3747,8 @@ class TelegramBridgeCore:
                         self._pending_drafts[draft_id]["in_flight"] = False
                 await self.send_telegram_message(
                     chat_id,
-                    t("tg.draft_msg_fail", target=target_label, reason=err_reason)
+                    t("tg.draft_msg_fail", target=target_label, reason=err_reason),
+                    **t_kw,
                 )
             return
             
@@ -2710,7 +3759,7 @@ class TelegramBridgeCore:
                 if draft:
                     del self._pending_drafts[draft_id]
             await self.answer_callback_query(callback_id, t("tg.draft_cancelled_toast"))
-            await self.send_telegram_message(chat_id, t("tg.draft_cancelled_msg"))
+            await self.send_telegram_message(chat_id, t("tg.draft_cancelled_msg"), **t_kw)
             return
 
         # Auto-Updater Callbacks (v1.3.0) - Fail-Closed Auth (M-01)
@@ -2729,11 +3778,11 @@ class TelegramBridgeCore:
                     info = await updater.check_for_updates_async(manual=True)
                     if info:
                         text, markup = updater.format_telegram_notification(info)
-                        await self.send_telegram_message(chat_id, text, reply_markup=markup)
+                        await self.send_telegram_message(chat_id, text, reply_markup=markup, **t_kw)
                     else:
-                        await self.send_telegram_message(chat_id, t("updater.up_to_date_msg", version=updater.current_version))
+                        await self.send_telegram_message(chat_id, t("updater.up_to_date_msg", version=updater.current_version), **t_kw)
                 else:
-                    await self.send_telegram_message(chat_id, t("updater.not_init"))
+                    await self.send_telegram_message(chat_id, t("updater.not_init"), **t_kw)
                 return
 
             if callback_data.startswith("upd_later:"):
@@ -2754,16 +3803,17 @@ class TelegramBridgeCore:
                     await self.edit_message_reply_markup(chat_id, message_id, None)
                 try:
                     if not updater:
-                        await self.send_telegram_message(chat_id, t("updater.inactive"))
+                        await self.send_telegram_message(chat_id, t("updater.inactive"), **t_kw)
                         return
                     info = updater.get_cached_update() or await updater.check_for_updates_async(manual=True)
                     if not info:
-                        await self.send_telegram_message(chat_id, t("updater.no_metadata"))
+                        await self.send_telegram_message(chat_id, t("updater.no_metadata"), **t_kw)
                         return
                     zip_path = await updater.download_and_verify_async(info)
                     await self.send_telegram_message(
                         chat_id,
-                        t("updater.ready_applying", version=info.version)
+                        t("updater.ready_applying", version=info.version),
+                        **t_kw,
                     )
                     updater.launch_installer_and_shutdown(
                         zip_path,
@@ -2771,11 +3821,369 @@ class TelegramBridgeCore:
                         notify_chat_id=chat_id,
                     )
                 except Exception as upd_err:
-                    await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err))
+                    await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err), **t_kw)
+                return
+
+        if callback_data in ("kb_toggle", "hm_close", "hp_menu", "hm_reload", "tp_menu", "tp_auto") or callback_data.startswith(("hp_sw:", "hm_prov:", "hm_p:", "hm_set:", "tp_bind:")):
+            allowed_id = getattr(self.config_manager, "allowed_user_id", None)
+            from_id = cb.get("from", {}).get("id")
+            if not allowed_id or from_id != allowed_id or (chat_id is not None and chat_id != allowed_id):
+                await self.answer_callback_query(callback_id, t("tg.unauthorized_action"))
+                return
+
+            if callback_data == "tp_menu":
+                tp_text, tp_kb = self._get_topics_menu(thread_id=thread_id)
+                if chat_id and message_id:
+                    await self.edit_telegram_message(chat_id, message_id, tp_text)
+                    await self.edit_message_reply_markup(chat_id, message_id, tp_kb)
+                await self.answer_callback_query(callback_id)
+                return
+
+            if callback_data == "tp_auto":
+                if not chat_id:
+                    await self.answer_callback_query(callback_id)
+                    return
+                await self.answer_callback_query(callback_id, "⏳...")
+                async with self._topics_lock:
+                    specs: List[Tuple[str, str, str]] = [
+                        ("antigravity", "", "⚡ Antigravity"),
+                    ]
+                    profs = self._hermes_backend.list_profiles() or ["default"]
+                    for p in profs:
+                        lbl = "🤖 Hermes · default" if p == "default" else f"💼 Hermes · {p}"
+                        specs.append(("hermes", "" if p == "default" else p, lbl))
+
+                    created_lines: List[str] = []
+                    newly_created_hermes = False
+                    last_err = ""
+                    for bk, pf, lbl in specs:
+                        existing_tid = None
+                        for tid_k, route_v in (self._thread_routes or {}).items():
+                            if isinstance(route_v, dict) and route_v.get("backend") == bk and (route_v.get("hermes_profile") or "") == pf:
+                                existing_tid = tid_k
+                                break
+                        if existing_tid is not None:
+                            probe_title = await asyncio.to_thread(self._get_active_chat_display_title, int(existing_tid))
+                            probe_name = self._build_topic_name(int(existing_tid), probe_title)
+                            ok_probe, probe_err = await self.edit_forum_topic(chat_id, int(existing_tid), probe_name)
+                            if not ok_probe and self._is_topic_deleted_error(probe_err):
+                                self._purge_dead_topic(int(existing_tid))
+                                existing_tid = None
+                            else:
+                                if ok_probe:
+                                    self._lru_set(self._topic_name_cache, int(existing_tid), probe_name, max_size=200)
+                                created_lines.append(f"• {lbl} (#{existing_tid})")
+                                continue
+
+                        new_tid, err_desc = await self.create_forum_topic(chat_id, lbl)
+                        if new_tid:
+                            init_conv = (self.config_manager.active_conversation_id or self.active_conversation_id) if bk == "antigravity" else ""
+                            self._thread_routes[str(new_tid)] = {
+                                "backend": bk,
+                                "hermes_profile": pf,
+                                "conversation_id": init_conv,
+                            }
+                            self._compact_thread_routes()
+                            if bk == "antigravity":
+                                self._last_antigravity_thread_id = new_tid
+                            else:
+                                newly_created_hermes = True
+                            self._schedule_topic_name_sync(chat_id, new_tid)
+                            created_lines.append(f"• {lbl} (#{new_tid})")
+                        else:
+                            last_err = err_desc
+                            break
+
+                    if created_lines and not last_err:
+                        if hasattr(self.config_manager, "update_bridge_config"):
+                            self.config_manager.update_bridge_config(
+                                self.bridge_id, {"thread_routes": copy.deepcopy(self._thread_routes)}
+                            )
+                        if newly_created_hermes:
+                            await self._register_telegram_menu()
+                        await self.send_telegram_message(
+                            chat_id,
+                            t("tg.topics_created_ok", list="\n".join(created_lines)),
+                            **t_kw,
+                        )
+                    else:
+                        if created_lines and hasattr(self.config_manager, "update_bridge_config"):
+                            self.config_manager.update_bridge_config(
+                                self.bridge_id, {"thread_routes": copy.deepcopy(self._thread_routes)}
+                            )
+                        await self.send_telegram_message(
+                            chat_id,
+                            t("tg.topics_need_botfather", error=last_err or "Threaded Mode disabled"),
+                            **t_kw,
+                        )
+                return
+
+            if callback_data.startswith("tp_bind:"):
+                if thread_id is None:
+                    await self.answer_callback_query(callback_id)
+                    if chat_id:
+                        await self.send_telegram_message(chat_id, t("tg.topics_not_in_topic"), **t_kw)
+                    return
+                if callback_data == "tp_bind:antigravity":
+                    init_ag = (self.config_manager.active_conversation_id or self.active_conversation_id) if getattr(self, "backend_type", "antigravity") == "antigravity" else self.config_manager.active_conversation_id
+                    self._thread_routes[str(thread_id)] = {
+                        "backend": "antigravity",
+                        "hermes_profile": "",
+                        "conversation_id": init_ag or "",
+                    }
+                    self._last_antigravity_thread_id = thread_id
+                    target_lbl = "Antigravity"
+                elif callback_data.startswith("tp_bind:hermes:"):
+                    raw_p = callback_data.split(":", 2)[2].strip() or "default"
+                    valid_profs = set(self._hermes_backend.list_profiles() or ["default"]) | {"default"}
+                    if raw_p not in valid_profs:
+                        await self.answer_callback_query(callback_id, t("tg.watch_choice_expired"))
+                        return
+                    norm_p = "" if raw_p == "default" else raw_p
+                    self._thread_routes[str(thread_id)] = {
+                        "backend": "hermes",
+                        "hermes_profile": norm_p,
+                        "conversation_id": "",
+                    }
+                    target_lbl = f"Hermes ({raw_p or 'default'})"
+                else:
+                    await self.answer_callback_query(callback_id, t("tg.watch_choice_expired"))
+                    return
+
+                self._compact_thread_routes()
+                if hasattr(self.config_manager, "update_bridge_config"):
+                    self.config_manager.update_bridge_config(
+                        self.bridge_id, {"thread_routes": copy.deepcopy(self._thread_routes)}
+                    )
+                await self._register_telegram_menu()
+                self._schedule_topic_name_sync(chat_id, thread_id)
+                kb = self.get_reply_keyboard(thread_id=thread_id)
+                if chat_id:
+                    await self.send_telegram_message(
+                        chat_id,
+                        t("tg.topics_bound_ok", target=target_lbl),
+                        reply_markup=kb,
+                        **t_kw,
+                    )
+                await self.answer_callback_query(callback_id, target_lbl)
+                return
+
+            if callback_data == "kb_toggle":
+                self._reply_kb_hidden = not getattr(self, "_reply_kb_hidden", False)
+                if hasattr(self.config_manager, "update_bridge_config"):
+                    self.config_manager.update_bridge_config(self.bridge_id, {"hide_reply_keyboard": self._reply_kb_hidden})
+                if chat_id:
+                    if self._reply_kb_hidden:
+                        await self.send_telegram_message(chat_id, t("tg.kb_hidden_msg"), reply_markup={"remove_keyboard": True}, **t_kw)
+                    else:
+                        kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+                        await self.send_telegram_message(chat_id, t("tg.kb_shown_msg"), reply_markup=kb, **t_kw)
+                await self.answer_callback_query(callback_id)
+                return
+
+            if callback_data == "hm_close":
+                await self.answer_callback_query(callback_id)
+                if chat_id and message_id:
+                    deleted = await self.delete_telegram_message(chat_id, message_id)
+                    if not deleted:
+                        await self.edit_telegram_message(chat_id, message_id, t("tg.panel_closed"))
+                return
+
+            if callback_data == "hp_menu":
+                prof_text, prof_kb = self._get_hermes_profile_menu(current_profile=route_profile)
+                if chat_id and message_id:
+                    await self.edit_telegram_message(chat_id, message_id, prof_text)
+                    await self.edit_message_reply_markup(chat_id, message_id, prof_kb)
+                await self.answer_callback_query(callback_id)
+                return
+
+            if callback_data.startswith("hp_sw:"):
+                chosen_prof = callback_data.split(":", 1)[1].strip() or "default"
+                valid_profs = set(self._hermes_backend.list_profiles() or ["default"]) | {"default"}
+                if chosen_prof not in valid_profs:
+                    await self.answer_callback_query(callback_id, t("tg.watch_choice_expired"))
+                    return
+                norm_prof = "" if chosen_prof == "default" else chosen_prof
+                self._update_thread_route(thread_id, backend="hermes", hermes_profile=norm_prof, conversation_id="")
+                self._schedule_topic_name_sync(chat_id, thread_id)
+                self._hermes_model_cache.pop(chosen_prof, None)
+                stale_toks = [
+                    tk for tk, entry in self._hermes_model_cb_map.items()
+                    if isinstance(entry, tuple) and len(entry) == 3 and (entry[0] or "default") == chosen_prof
+                ]
+                for tk in stale_toks:
+                    self._hermes_model_cb_map.pop(tk, None)
+                menu = self.get_inline_chat_menu(page=0, backend_type="hermes", hermes_profile=norm_prof, active_id="")
+                if chat_id and message_id:
+                    await self.edit_telegram_message(
+                        chat_id,
+                        message_id,
+                        self._format_chat_menu_header("hermes", norm_prof),
+                    )
+                    await self.edit_message_reply_markup(chat_id, message_id, menu)
+                    kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+                    await self.send_telegram_message(
+                        chat_id,
+                        t("tg.hermes_profile_switched", profile=chosen_prof),
+                        reply_markup=kb,
+                        **t_kw,
+                    )
+                await self.answer_callback_query(callback_id, chosen_prof)
+                return
+
+            if callback_data == "hm_reload" or callback_data.startswith("hm_prov:"):
+                arg = callback_data.split(":", 1)[1] if ":" in callback_data else "0"
+                if arg == "noop":
+                    await self.answer_callback_query(callback_id)
+                    return
+                page = int(arg) if arg.isdigit() else 0
+                cache_prof = route_profile or "default"
+                catalog = self._hermes_model_cache.get(cache_prof)
+                if callback_data == "hm_reload" or not catalog or not catalog.get("ok"):
+                    await self.answer_callback_query(callback_id, "⏳...")
+                    catalog = await self._hermes_backend.get_model_catalog(profile=route_profile)
+                    self._hermes_model_cache[cache_prof] = catalog
+                else:
+                    await self.answer_callback_query(callback_id)
+                if catalog.get("ok"):
+                    m_text, m_kb = self._get_hermes_provider_menu(catalog, page=page, current_profile=route_profile)
+                    if chat_id and message_id:
+                        await self.edit_telegram_message(chat_id, message_id, m_text)
+                        await self.edit_message_reply_markup(chat_id, message_id, m_kb)
+                elif chat_id:
+                    await self.send_telegram_message(chat_id, t("tg.hermes_err", error=catalog.get("error", "Catalog error")), **t_kw)
+                return
+
+            if callback_data.startswith("hm_p:"):
+                parts = callback_data.split(":")
+                prov_idx = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                cache_prof = route_profile or "default"
+                catalog = self._hermes_model_cache.get(cache_prof)
+                if not catalog or not catalog.get("ok"):
+                    catalog = await self._hermes_backend.get_model_catalog(profile=route_profile)
+                    self._hermes_model_cache[cache_prof] = catalog
+                if catalog.get("ok"):
+                    m_text, m_kb = self._get_hermes_model_menu(catalog, prov_idx=prov_idx, page=page, current_profile=route_profile)
+                    if chat_id and message_id:
+                        await self.edit_telegram_message(chat_id, message_id, m_text)
+                        await self.edit_message_reply_markup(chat_id, message_id, m_kb)
+                await self.answer_callback_query(callback_id)
+                return
+
+            if callback_data.startswith("hm_set:"):
+                tok = callback_data[7:]
+                entry = self._hermes_model_cb_map.get(tok)
+                if not entry:
+                    await self.answer_callback_query(callback_id, t("tg.watch_choice_expired"))
+                    return
+                if len(entry) == 3:
+                    cached_prof, prov_slug, model_id = entry
+                    if (cached_prof or "") != (route_profile or ""):
+                        await self.answer_callback_query(callback_id, t("tg.watch_choice_expired"))
+                        return
+                else:
+                    prov_slug, model_id = entry
+                await self.answer_callback_query(callback_id, "⏳...")
+                ok, info = await self._hermes_backend.set_profile_model(
+                    prov_slug,
+                    model_id,
+                    profile=route_profile,
+                )
+                active_prof = route_profile or "default"
+                self._hermes_model_cache.pop(active_prof, None)
+                if ok:
+                    msg_txt = t("tg.hermes_model_switched", profile=active_prof, provider=prov_slug, model=model_id)
+                    if chat_id and message_id:
+                        await self.edit_telegram_message(chat_id, message_id, msg_txt)
+                    elif chat_id:
+                        await self.send_telegram_message(chat_id, msg_txt, **t_kw)
+                else:
+                    if chat_id:
+                        await self.send_telegram_message(chat_id, t("tg.hermes_err", error=info), **t_kw)
+                return
+
+        if callback_data == "h_new" or callback_data == "h_ref" or callback_data.startswith(("h_page:", "h_sw:")):
+            allowed_id = getattr(self.config_manager, "allowed_user_id", None)
+            from_id = cb.get("from", {}).get("id")
+            if not allowed_id or from_id != allowed_id or (chat_id is not None and chat_id != allowed_id):
+                await self.answer_callback_query(callback_id, t("tg.unauthorized_action"))
+                return
+
+            if callback_data == "h_new":
+                self._update_thread_route(thread_id, conversation_id="")
+                self._schedule_topic_name_sync(chat_id, thread_id)
+                menu = self.get_inline_chat_menu(page=0, backend_type="hermes", hermes_profile=route_profile, active_id="")
+                if chat_id and message_id:
+                    await self.edit_message_reply_markup(chat_id, message_id, menu)
+                if chat_id:
+                    kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+                    await self.send_telegram_message(chat_id, t("tg.hermes_new_chat_msg"), reply_markup=kb, **t_kw)
+                await self.answer_callback_query(callback_id, t("tg.hermes_new_chat"))
+                return
+
+            if callback_data == "h_ref":
+                menu = self.get_inline_chat_menu(page=0, backend_type="hermes", hermes_profile=route_profile, active_id=route_conv_id)
+                if chat_id and message_id:
+                    await self.edit_telegram_message(
+                        chat_id,
+                        message_id,
+                        self._format_chat_menu_header("hermes", route_profile),
+                    )
+                    await self.edit_message_reply_markup(chat_id, message_id, menu)
+                await self.answer_callback_query(callback_id, t("tg.chat_refreshed"))
+                return
+
+            if callback_data.startswith("h_page:"):
+                page_str = callback_data.split(":", 1)[1]
+                if page_str != "noop":
+                    try:
+                        page = int(page_str)
+                        menu = self.get_inline_chat_menu(page=page, backend_type="hermes", hermes_profile=route_profile, active_id=route_conv_id)
+                        if chat_id and message_id:
+                            await self.edit_message_reply_markup(chat_id, message_id, menu)
+                    except ValueError:
+                        pass
+                await self.answer_callback_query(callback_id)
+                return
+
+            if callback_data.startswith("h_sw:"):
+                tok = callback_data[5:]
+                entry = self._hermes_cb_map.get(tok)
+                new_sid: Optional[str] = None
+                if isinstance(entry, tuple):
+                    cached_prof, cand_sid = entry
+                    if (cached_prof or "") == (route_profile or ""):
+                        new_sid = cand_sid
+                elif isinstance(entry, str):
+                    new_sid = entry
+                if not new_sid:
+                    for sess in self._hermes_backend.list_sessions(profile=route_profile, limit=50):
+                        st_tok = self._hermes_backend.session_token(sess["session_id"])
+                        self._lru_set(self._hermes_cb_map, st_tok, (route_profile or "", sess["session_id"]), max_size=500)
+                        if st_tok == tok:
+                            new_sid = sess["session_id"]
+                if not new_sid:
+                    await self.answer_callback_query(callback_id, t("tg.watch_choice_expired"))
+                    return
+                self._update_thread_route(thread_id, conversation_id=new_sid)
+                menu = self.get_inline_chat_menu(page=0, backend_type="hermes", hermes_profile=route_profile, active_id=new_sid)
+                title_lbl = self._get_active_chat_display_title(thread_id=thread_id) if thread_id else self._get_active_chat_display_title()
+                self._schedule_topic_name_sync(chat_id, thread_id, chat_title=title_lbl)
+                if chat_id and message_id:
+                    await self.edit_message_reply_markup(chat_id, message_id, menu)
+                    kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+                    await self.send_telegram_message(
+                        chat_id,
+                        t("tg.chat_switched_msg", title=title_lbl),
+                        reply_markup=kb,
+                        **t_kw,
+                    )
+                await self.answer_callback_query(callback_id, t("tg.chat_switched_toast"))
                 return
 
         if callback_data == "c_view:prof":
-            menu = self.get_inline_chat_menu(page=0, view_mode="profiles")
+            menu = self.get_inline_chat_menu(page=0, view_mode="profiles", backend_type="antigravity", active_id=route_conv_id if route_is_overridden else None)
             if chat_id and message_id:
                 await self.edit_message_reply_markup(chat_id, message_id, menu)
             await self.answer_callback_query(callback_id)
@@ -2786,7 +4194,7 @@ class TelegramBridgeCore:
                 page = int(callback_data.split(":")[2])
             except ValueError:
                 page = 0
-            menu = self.get_inline_chat_menu(page=page, view_mode="all")
+            menu = self.get_inline_chat_menu(page=page, view_mode="all", backend_type="antigravity", active_id=route_conv_id if route_is_overridden else None)
             if chat_id and message_id:
                 await self.edit_message_reply_markup(chat_id, message_id, menu)
             await self.answer_callback_query(callback_id)
@@ -2797,7 +4205,7 @@ class TelegramBridgeCore:
             if page_str != "noop":
                 try:
                     page = int(page_str)
-                    menu = self.get_inline_chat_menu(page=page, view_mode="all")
+                    menu = self.get_inline_chat_menu(page=page, view_mode="all", backend_type="antigravity", active_id=route_conv_id if route_is_overridden else None)
                     if chat_id and message_id:
                         await self.edit_message_reply_markup(chat_id, message_id, menu)
                 except ValueError:
@@ -2807,21 +4215,22 @@ class TelegramBridgeCore:
 
         if callback_data.startswith("c_sw:"):
             new_cid = callback_data[5:]
-            self.conversation_id = new_cid
-            self.active_conversation_id = new_cid
-            self._update_agent_env(new_cid)
-            self.config_manager.set_active_chat(new_cid)
-            self.config_manager.update_bridge_config(self.bridge_id, {"conversation_id": new_cid})
-            
-            if self.gui_queue:
-                self.gui_queue.put(('active_chat_changed', new_cid))
+            self._update_thread_route(thread_id, backend="antigravity", conversation_id=new_cid)
+            if thread_id is not None and route_is_overridden:
+                self._last_antigravity_thread_id = thread_id
+            if not route_is_overridden:
+                self._update_agent_env(new_cid)
+                self.config_manager.set_active_chat(new_cid)
+                if self.gui_queue:
+                    self.gui_queue.put(('active_chat_changed', new_cid))
                 
-            menu = self.get_inline_chat_menu(page=0, view_mode="profiles")
+            menu = self.get_inline_chat_menu(page=0, view_mode="profiles", backend_type="antigravity", active_id=new_cid)
+            new_title = self.config_manager.get_chat_title(new_cid)
+            self._schedule_topic_name_sync(chat_id, thread_id, chat_title=new_title)
             if chat_id and message_id:
                 await self.edit_message_reply_markup(chat_id, message_id, menu)
-                # Ensure we also update reply keyboard by passing it explicitly if send_telegram_message supports it
-                # For this action it just edits the markup of the current message. Let's send a new message with updated reply markup
-                await self.send_telegram_message(chat_id, t("tg.chat_switched_msg", title=self.config_manager.get_chat_title(new_cid)), reply_markup=self.get_reply_keyboard())
+                kb = self.get_reply_keyboard(thread_id=thread_id) if thread_id else self.get_reply_keyboard()
+                await self.send_telegram_message(chat_id, t("tg.chat_switched_msg", title=new_title), reply_markup=kb, **t_kw)
             
             await self.answer_callback_query(callback_id, t("tg.chat_switched_toast"))
             return
@@ -2874,11 +4283,20 @@ class TelegramBridgeCore:
                 self.logger.error(f"Error downloading file {file_id}: {e}")
                 return False
 
-    async def handle_incoming_voice(self, chat_id: int, file_id: str, conversation_id: Optional[str] = None) -> None:
+    async def handle_incoming_voice(
+        self,
+        chat_id: int,
+        file_id: str,
+        conversation_id: Optional[str] = None,
+        message_thread_id: Optional[int] = None,
+        backend_type: Optional[str] = None,
+        hermes_profile: Optional[str] = None,
+    ) -> None:
+        t_kw = self._thread_kw(message_thread_id)
         temp_ogg = self.config_manager.temp_dir / f"voice_{int(time.time() * 1000)}.ogg"
         if not await self.download_telegram_file(file_id, temp_ogg):
-            await self.send_telegram_message(chat_id, t("tg.voice_dl_err"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.voice_dl_err"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
             return
 
         try:
@@ -2902,23 +4320,54 @@ class TelegramBridgeCore:
                             "text": f"🎙️ [Голосовое сообщение]: {recognized_text}",
                             "transcript": recognized_text,
                             "message_type": "voice",
+                            "message_thread_id": message_thread_id,
                             "timestamp": time.time(),
                         },
                     )
                 except Exception as e_gw:
                     self.logger.debug(f"Could not notify gateway_server of voice inbound: {e_gw}")
-            await self.send_telegram_message(chat_id, t("tg.voice_recognized", text=recognized_text))
-            await self.forward_to_agent(chat_id, recognized_text, conversation_id=conversation_id)
+            await self.send_telegram_message(chat_id, t("tg.voice_recognized", text=recognized_text), **t_kw)
+            eff_bk = (backend_type or getattr(self, "backend_type", "antigravity") or "antigravity").strip().lower()
+            if eff_bk == "hermes":
+                eff_prof = getattr(self, "hermes_profile", "") if hermes_profile is None else str(hermes_profile).strip()
+                self._spawn_hermes_prompt_task(
+                    chat_id=chat_id,
+                    text=recognized_text,
+                    profile=eff_prof,
+                    session_id=conversation_id or "",
+                    thread_id=message_thread_id,
+                )
+            elif message_thread_id or backend_type or hermes_profile is not None:
+                await self.forward_to_agent(
+                    chat_id,
+                    recognized_text,
+                    conversation_id=conversation_id,
+                    message_thread_id=message_thread_id,
+                    backend_type=backend_type,
+                    hermes_profile=hermes_profile,
+                )
+            else:
+                await self.forward_to_agent(chat_id, recognized_text, conversation_id=conversation_id)
         else:
-            await self.send_telegram_message(chat_id, t("tg.voice_stt_fail"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.voice_stt_fail"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
 
-    async def handle_incoming_photo(self, chat_id: int, photo_obj: dict, caption: str = "", conversation_id: Optional[str] = None) -> None:
+    async def handle_incoming_photo(
+        self,
+        chat_id: int,
+        photo_obj: dict,
+        caption: str = "",
+        conversation_id: Optional[str] = None,
+        message_thread_id: Optional[int] = None,
+        backend_type: Optional[str] = None,
+        hermes_profile: Optional[str] = None,
+    ) -> None:
+        t_kw = self._thread_kw(message_thread_id)
         file_id = photo_obj.get("file_id")
         file_size = photo_obj.get("file_size", 0)
         if file_size > 20 * 1024 * 1024:
-            await self.send_telegram_message(chat_id, t("tg.photo_too_big"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.photo_too_big"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
             return
 
         dest_path = self.config_manager.temp_dir / f"tg_photo_{int(time.time() * 1000)}_{file_id[:8]}.jpg"
@@ -2939,22 +4388,53 @@ class TelegramBridgeCore:
                             "media_path": str(dest_path),
                             "local_media_path": str(dest_path),
                             "message_type": "photo",
+                            "message_thread_id": message_thread_id,
                             "timestamp": time.time(),
                         },
                     )
                 except Exception as e_gw:
                     self.logger.debug(f"Could not notify gateway_server of photo inbound: {e_gw}")
-            await self.forward_to_agent(chat_id, text, conversation_id=conversation_id)
+            eff_bk = (backend_type or getattr(self, "backend_type", "antigravity") or "antigravity").strip().lower()
+            if eff_bk == "hermes":
+                eff_prof = getattr(self, "hermes_profile", "") if hermes_profile is None else str(hermes_profile).strip()
+                self._spawn_hermes_prompt_task(
+                    chat_id=chat_id,
+                    text=text,
+                    profile=eff_prof,
+                    session_id=conversation_id or "",
+                    thread_id=message_thread_id,
+                )
+            elif message_thread_id or backend_type or hermes_profile is not None:
+                await self.forward_to_agent(
+                    chat_id,
+                    text,
+                    conversation_id=conversation_id,
+                    message_thread_id=message_thread_id,
+                    backend_type=backend_type,
+                    hermes_profile=hermes_profile,
+                )
+            else:
+                await self.forward_to_agent(chat_id, text, conversation_id=conversation_id)
         else:
-            await self.send_telegram_message(chat_id, t("tg.photo_dl_err"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.photo_dl_err"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
 
-    async def handle_incoming_video(self, chat_id: int, video_obj: dict, caption: str = "", conversation_id: Optional[str] = None) -> None:
+    async def handle_incoming_video(
+        self,
+        chat_id: int,
+        video_obj: dict,
+        caption: str = "",
+        conversation_id: Optional[str] = None,
+        message_thread_id: Optional[int] = None,
+        backend_type: Optional[str] = None,
+        hermes_profile: Optional[str] = None,
+    ) -> None:
+        t_kw = self._thread_kw(message_thread_id)
         file_id = video_obj.get("file_id")
         file_size = video_obj.get("file_size", 0)
         if file_size > 20 * 1024 * 1024:
-            await self.send_telegram_message(chat_id, t("tg.video_too_big"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.video_too_big"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
             return
 
         dest_path = self.config_manager.temp_dir / f"tg_video_{int(time.time() * 1000)}_{file_id[:8]}.mp4"
@@ -2975,23 +4455,54 @@ class TelegramBridgeCore:
                             "media_path": str(dest_path),
                             "local_media_path": str(dest_path),
                             "message_type": "video",
+                            "message_thread_id": message_thread_id,
                             "timestamp": time.time(),
                         },
                     )
                 except Exception as e_gw:
                     self.logger.debug(f"Could not notify gateway_server of video inbound: {e_gw}")
-            await self.forward_to_agent(chat_id, text, conversation_id=conversation_id)
+            eff_bk = (backend_type or getattr(self, "backend_type", "antigravity") or "antigravity").strip().lower()
+            if eff_bk == "hermes":
+                eff_prof = getattr(self, "hermes_profile", "") if hermes_profile is None else str(hermes_profile).strip()
+                self._spawn_hermes_prompt_task(
+                    chat_id=chat_id,
+                    text=text,
+                    profile=eff_prof,
+                    session_id=conversation_id or "",
+                    thread_id=message_thread_id,
+                )
+            elif message_thread_id or backend_type or hermes_profile is not None:
+                await self.forward_to_agent(
+                    chat_id,
+                    text,
+                    conversation_id=conversation_id,
+                    message_thread_id=message_thread_id,
+                    backend_type=backend_type,
+                    hermes_profile=hermes_profile,
+                )
+            else:
+                await self.forward_to_agent(chat_id, text, conversation_id=conversation_id)
         else:
-            await self.send_telegram_message(chat_id, t("tg.video_dl_err"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.video_dl_err"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
 
-    async def handle_incoming_document(self, chat_id: int, doc_obj: dict, caption: str = "", conversation_id: Optional[str] = None) -> None:
+    async def handle_incoming_document(
+        self,
+        chat_id: int,
+        doc_obj: dict,
+        caption: str = "",
+        conversation_id: Optional[str] = None,
+        message_thread_id: Optional[int] = None,
+        backend_type: Optional[str] = None,
+        hermes_profile: Optional[str] = None,
+    ) -> None:
+        t_kw = self._thread_kw(message_thread_id)
         file_id = doc_obj.get("file_id")
         file_size = doc_obj.get("file_size", 0)
         file_name = doc_obj.get("file_name", f"doc_{file_id[:8]}")
         if file_size > 20 * 1024 * 1024:
-            await self.send_telegram_message(chat_id, t("tg.doc_too_big"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.doc_too_big"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
             return
 
         safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', file_name)
@@ -3013,17 +4524,38 @@ class TelegramBridgeCore:
                             "media_path": str(dest_path),
                             "local_media_path": str(dest_path),
                             "message_type": "document",
+                            "message_thread_id": message_thread_id,
                             "timestamp": time.time(),
                         },
                     )
                 except Exception as e_gw:
                     self.logger.debug(f"Could not notify gateway_server of document inbound: {e_gw}")
-            await self.forward_to_agent(chat_id, text, conversation_id)
+            eff_bk = (backend_type or getattr(self, "backend_type", "antigravity") or "antigravity").strip().lower()
+            if eff_bk == "hermes":
+                eff_prof = getattr(self, "hermes_profile", "") if hermes_profile is None else str(hermes_profile).strip()
+                self._spawn_hermes_prompt_task(
+                    chat_id=chat_id,
+                    text=text,
+                    profile=eff_prof,
+                    session_id=conversation_id or "",
+                    thread_id=message_thread_id,
+                )
+            elif message_thread_id or backend_type or hermes_profile is not None:
+                await self.forward_to_agent(
+                    chat_id,
+                    text,
+                    conversation_id=conversation_id,
+                    message_thread_id=message_thread_id,
+                    backend_type=backend_type,
+                    hermes_profile=hermes_profile,
+                )
+            else:
+                await self.forward_to_agent(chat_id, text, conversation_id)
         else:
-            await self.send_telegram_message(chat_id, t("tg.doc_dl_err"))
-            self._thinking_chats.pop(chat_id, None)
+            await self.send_telegram_message(chat_id, t("tg.doc_dl_err"), **t_kw)
+            self._mark_thinking_done(chat_id, message_thread_id)
 
-    async def send_photo(self, chat_id: int, file_path: str, caption: str = "") -> Tuple[bool, Optional[int]]:
+    async def send_photo(self, chat_id: int, file_path: str, caption: str = "", message_thread_id: Optional[int] = None) -> Tuple[bool, Optional[int]]:
         import httpx
         url = f"{self.api_url}/sendPhoto"
         try:
@@ -3035,6 +4567,8 @@ class TelegramBridgeCore:
             with open(file_path, "rb") as fp:
                 files = {"photo": (os.path.basename(file_path), fp)}
                 data = {"chat_id": chat_id, "caption": caption}
+                if isinstance(message_thread_id, int) and message_thread_id > 0:
+                    data["message_thread_id"] = str(int(message_thread_id))
                 client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
                 if client:
                     res = await client.post(url, data=data, files=files, timeout=30.0)
@@ -3044,7 +4578,7 @@ class TelegramBridgeCore:
 
                 if res.status_code == 200:
                     if extra_text:
-                        await self.send_telegram_message(chat_id, extra_text)
+                        await self.send_telegram_message(chat_id, extra_text, **self._thread_kw(message_thread_id))
                     return True, None
                 elif res.status_code == 429:
                     r_after = res.json().get("parameters", {}).get("retry_after", 5)
@@ -3056,7 +4590,7 @@ class TelegramBridgeCore:
             self.logger.error(f"Failed to send photo {file_path}: {e}")
             return False, None
 
-    async def send_video(self, chat_id: int, file_path: str, caption: str = "") -> Tuple[bool, Optional[int]]:
+    async def send_video(self, chat_id: int, file_path: str, caption: str = "", message_thread_id: Optional[int] = None) -> Tuple[bool, Optional[int]]:
         import httpx
         url = f"{self.api_url}/sendVideo"
         try:
@@ -3068,6 +4602,8 @@ class TelegramBridgeCore:
             with open(file_path, "rb") as fp:
                 files = {"video": (os.path.basename(file_path), fp)}
                 data = {"chat_id": chat_id, "caption": caption}
+                if isinstance(message_thread_id, int) and message_thread_id > 0:
+                    data["message_thread_id"] = str(int(message_thread_id))
                 client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
                 if client:
                     res = await client.post(url, data=data, files=files, timeout=60.0)
@@ -3077,7 +4613,7 @@ class TelegramBridgeCore:
 
                 if res.status_code == 200:
                     if extra_text:
-                        await self.send_telegram_message(chat_id, extra_text)
+                        await self.send_telegram_message(chat_id, extra_text, **self._thread_kw(message_thread_id))
                     return True, None
                 elif res.status_code == 429:
                     r_after = res.json().get("parameters", {}).get("retry_after", 5)
@@ -3089,13 +4625,15 @@ class TelegramBridgeCore:
             self.logger.error(f"Failed to send video {file_path}: {e}")
             return False, None
 
-    async def send_voice(self, chat_id: int, file_path: str) -> Tuple[bool, Optional[int]]:
+    async def send_voice(self, chat_id: int, file_path: str, message_thread_id: Optional[int] = None) -> Tuple[bool, Optional[int]]:
         import httpx
         url = f"{self.api_url}/sendVoice"
         try:
             with open(file_path, "rb") as fp:
                 files = {"voice": (os.path.basename(file_path), fp)}
                 data = {"chat_id": chat_id}
+                if isinstance(message_thread_id, int) and message_thread_id > 0:
+                    data["message_thread_id"] = str(int(message_thread_id))
                 client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
                 if client:
                     res = await client.post(url, data=data, files=files, timeout=30.0)
@@ -3114,13 +4652,15 @@ class TelegramBridgeCore:
             self.logger.error(f"Failed to send voice {file_path}: {e}")
             return False, None
 
-    async def send_document(self, chat_id: int, file_path: str, caption: str = "") -> Tuple[bool, Optional[int]]:
+    async def send_document(self, chat_id: int, file_path: str, caption: str = "", message_thread_id: Optional[int] = None) -> Tuple[bool, Optional[int]]:
         import httpx
         url = f"{self.api_url}/sendDocument"
         try:
             with open(file_path, "rb") as fp:
                 files = {"document": (os.path.basename(file_path), fp)}
                 data = {"chat_id": chat_id, "caption": caption[:1024]}
+                if isinstance(message_thread_id, int) and message_thread_id > 0:
+                    data["message_thread_id"] = str(int(message_thread_id))
                 client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
                 if client:
                     res = await client.post(url, data=data, files=files, timeout=45.0)
@@ -3168,7 +4708,7 @@ class TelegramBridgeCore:
                 if pat in name_lower:
                     return False
             ext = p.suffix.lower()
-            if ext and ext not in ALLOWED_MEDIA_EXTENSIONS:
+            if not ext or ext not in ALLOWED_MEDIA_EXTENSIONS:
                 return False
             return True
         except Exception:
@@ -3307,6 +4847,8 @@ class TelegramBridgeCore:
                                         or (self._last_watched_msg_id.get(target_label) if target_label else None)
                                     )
                                     async with self._drafts_lock:
+                                        while len(self._pending_drafts) >= 500:
+                                            self._pending_drafts.pop(next(iter(self._pending_drafts)), None)
                                         self._pending_drafts[draft_id] = {
                                             "target_user": target_label,
                                             "target_chat_id": target_chat_id,
@@ -3344,7 +4886,11 @@ class TelegramBridgeCore:
                                         }
                                         msg = t("tg.draft_single_header", target=target_label, text=text_msg)
 
-                                    success = await self.send_telegram_message(chat_id, msg, reply_markup=menu)
+                                    ag_t_kw = self._thread_kw(self._get_antigravity_thread_id())
+                                    success = await self.send_telegram_message(chat_id, msg, reply_markup=menu, **ag_t_kw)
+                                    if not success:
+                                        async with self._drafts_lock:
+                                            self._pending_drafts.pop(draft_id, None)
                                 
                             else:
                                 target_bot = reply_data.get("bot")
@@ -3361,6 +4907,16 @@ class TelegramBridgeCore:
                                             self.logger.error(f"Failed to move file to target bot outbox: {e}")
                                 else:
                                     target_chat = reply_data.get("chat_id") or chat_id
+                                    raw_out_tid = reply_data.get("message_thread_id")
+                                    out_tid: Optional[int] = None
+                                    try:
+                                        if raw_out_tid is not None and int(raw_out_tid) > 0:
+                                            out_tid = int(raw_out_tid)
+                                    except (ValueError, TypeError):
+                                        out_tid = None
+                                    if out_tid is None:
+                                        out_tid = self._get_antigravity_thread_id()
+                                    out_t_kw = self._thread_kw(out_tid)
                                     text_msg = reply_data.get("text", "")
                                     photo_path = reply_data.get("photo")
                                     video_path = reply_data.get("video")
@@ -3378,19 +4934,19 @@ class TelegramBridgeCore:
                                     if is_voice and text_msg:
                                         voice_file = self.config_manager.temp_dir / f"reply_voice_{int(time.time()*1000)}.mp3"
                                         if await self.generate_voice_response(text_msg, str(voice_file)):
-                                            success, retry_after = await self.send_voice(target_chat, str(voice_file))
+                                            success, retry_after = await self.send_voice(target_chat, str(voice_file), **out_t_kw)
                                             try:
                                                 os.remove(voice_file)
                                             except OSError:
                                                 pass
                                     elif photo_path and os.path.exists(photo_path):
-                                        success, retry_after = await self.send_photo(target_chat, photo_path, caption=text_msg)
+                                        success, retry_after = await self.send_photo(target_chat, photo_path, caption=text_msg, **out_t_kw)
                                     elif video_path and os.path.exists(video_path):
-                                        success, retry_after = await self.send_video(target_chat, video_path, caption=text_msg)
+                                        success, retry_after = await self.send_video(target_chat, video_path, caption=text_msg, **out_t_kw)
                                     elif doc_path and os.path.exists(doc_path):
-                                        success, retry_after = await self.send_document(target_chat, doc_path, caption=text_msg)
+                                        success, retry_after = await self.send_document(target_chat, doc_path, caption=text_msg, **out_t_kw)
                                     elif text_msg:
-                                        success = await self.send_telegram_message(target_chat, text_msg)
+                                        success = await self.send_telegram_message(target_chat, text_msg, **out_t_kw)
                                     else:
                                         success = True
 
@@ -3399,13 +4955,14 @@ class TelegramBridgeCore:
 
                     elif f.suffix.lower() == ".txt":
                         try:
+                            out_t_kw = self._thread_kw(self._get_antigravity_thread_id())
                             content = f.read_text(encoding="utf-8")
-                            success = await self.send_telegram_message(chat_id, content)
+                            success = await self.send_telegram_message(chat_id, content, **out_t_kw)
 
                             if success and self.config_manager.voice_enabled and len(content) < 500:
                                 voice_file = self.config_manager.temp_dir / f"tts_{int(time.time()*1000)}.mp3"
                                 if await self.generate_voice_response(content, str(voice_file)):
-                                    await self.send_voice(chat_id, str(voice_file))
+                                    await self.send_voice(chat_id, str(voice_file), **out_t_kw)
                                     try:
                                         os.remove(voice_file)
                                     except OSError:
@@ -3415,27 +4972,32 @@ class TelegramBridgeCore:
 
                     elif f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
                         try:
-                            success, retry_after = await self.send_photo(chat_id, str(f))
+                            success, retry_after = await self.send_photo(chat_id, str(f), **self._thread_kw(self._get_antigravity_thread_id()))
                         except Exception as e:
                             self.logger.error(f"Error sending photo from outbox: {e}")
 
                     elif f.suffix.lower() in (".mp4", ".mov", ".avi", ".mkv"):
                         try:
-                            success, retry_after = await self.send_video(chat_id, str(f))
+                            success, retry_after = await self.send_video(chat_id, str(f), **self._thread_kw(self._get_antigravity_thread_id()))
                         except Exception as e:
                             self.logger.error(f"Error sending video from outbox: {e}")
 
                     elif f.suffix.lower() in (".ogg", ".oga"):
                         try:
-                            success, retry_after = await self.send_voice(chat_id, str(f))
+                            success, retry_after = await self.send_voice(chat_id, str(f), **self._thread_kw(self._get_antigravity_thread_id()))
                         except Exception as e:
                             self.logger.error(f"Error sending voice from outbox: {e}")
 
                     else:
-                        try:
-                            success, retry_after = await self.send_document(chat_id, str(f))
-                        except Exception as e:
-                            self.logger.error(f"Error sending document from outbox: {e}")
+                        if not self.is_outbox_media_safe(str(f), [self.outbox_dir]):
+                            self.logger.warning(f"Blocked unsafe raw outbox file from dispatch: {f.name}")
+                            meta["attempts"] = 5
+                            success = False
+                        else:
+                            try:
+                                success, retry_after = await self.send_document(chat_id, str(f), **self._thread_kw(self._get_antigravity_thread_id()))
+                            except Exception as e:
+                                self.logger.error(f"Error sending document from outbox: {e}")
 
                     if not handled_by_us:
                         # Another bot is supposed to handle this file, skip and remove from retry map
@@ -3444,7 +5006,7 @@ class TelegramBridgeCore:
                         continue
 
                     if success:
-                        self._thinking_chats.pop(chat_id, None)
+                        self._mark_thinking_done(chat_id, self._get_antigravity_thread_id())
                         try:
                             f.unlink()
                             if file_key in retry_map:

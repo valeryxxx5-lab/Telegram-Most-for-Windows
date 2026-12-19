@@ -52,7 +52,7 @@ STRINGS = {
     "gui.btn_conv_help": "❓ Was ist eine KI-Sitzung?",
     "gui.btn_conv_list": "🔄 Chats laden",
     "gui.btn_conv_latest": "⚡ Letzter Chat",
-    "gui.conv_hint": "Wählen Sie einen Dialog aus der Liste oder fügen Sie die genaue UUID ein",
+    "gui.conv_hint": "Wählen Sie einen Dialog aus der Liste oder fügen Sie die genaue Antigravity-UUID ein",
     "gui.options_group": " Programmoptionen ",
     "gui.opt_autostart": "Automatisch mit Windows starten (Autostart)",
     "gui.opt_minimized": "Minimiert im System-Tray starten",
@@ -278,14 +278,17 @@ STRINGS = {
     "tg.session_autodiscover": "Automatische Suche",
     "tg.session_unset": "Nicht festgelegt",
     "tg.status_text": (
-        "📊 **Telegram Most Diagnose v{version}**\n"
-        "• Bridge: **{bridge_name}**\n"
-        "• Verbindungsstatus: `{status}`\n"
-        "• Sitzungs-UUID: `{session_id}`\n"
-        "• REST/MCP-Gateway: `127.0.0.1:{port}` (Aktiv)\n"
-        "• Sprachantworten: `{voice_state}`\n"
-        "• Sprache: `{lang_name}`\n"
-        "• Outbox-Warteschlange: `{outbox_dir}`\n"
+        "📊 Telegram Most Diagnose v{version}\n"
+        "• Agent: {agent}\n"
+        "• Chat: {chat_title}\n"
+        "{model_line}"
+        "──────────\n"
+        "• Verbindungsstatus: {status}\n"
+        "• Sitzungs-UUID: {session_id}\n"
+        "• REST/MCP-Gateway: 127.0.0.1:{port} (Aktiv)\n"
+        "• Sprachantworten: {voice_state}\n"
+        "• Sprache: {lang_name}\n"
+        "• Outbox-Warteschlange: {outbox_dir}\n"
     ),
     "tg.voice_on": "Aktiviert",
     "tg.voice_off": "Deaktiviert",
@@ -563,4 +566,49 @@ STRINGS = {
     "watcher.err_self_reaction": "Selbst-gerichtete Reaktion blockiert (Anti-Self-Target).",
     "watcher.err_self_message": "Senden an «Gespeichertes» / eigenes Konto blockiert (Anti-Self-Target).",
     "watcher.err_flood_wait": "Telegram FloodWait-Sperre ({seconds}s).",
+
+    # --- Hermes Agent Backend (v1.5.1+) ---
+    "gui.bridge_backend": "Agent-Backend:",
+    "gui.hermes_profile": "Hermes-Profil:",
+    "cmd.profile": "👤 Hermes-Profil",
+    "cmd.model": "🧠 Hermes-Modell",
+    "cmd.kb": "⌨️ Tastatur ein-/ausblenden",
+    "tg.hermes_new_chat": "Neuer Chat",
+    "tg.hermes_new_chat_btn": "➕ Neuer Hermes-Chat",
+    "tg.hermes_new_chat_msg": "✨ Neuer Hermes-Chatmodus aktiviert. Ihre nächste Nachricht startet eine neue Sitzung.",
+    "tg.hermes_err": "⚠️ Hermes-Fehler: {error}",
+    "tg.hermes_profile_btn": "👤 Profil: {profile}",
+    "tg.hermes_model_btn": "🧠 Modell",
+    "tg.hermes_profile_menu": "👤 **Hermes-Profil wählen**\nAktuelles Profil: `{profile}`\n\nProfil auswählen:",
+    "tg.hermes_profile_switched": "✅ Hermes-Profil auf `{profile}` umgeschaltet.\nWählen Sie unten einen Chat dieses Profils:",
+    "tg.hermes_model_loading": "⏳ Lade Hermes-Modellkatalog (`{profile}`)...",
+    "tg.hermes_model_providers_title": "🧠 **Hermes-Modellkonfiguration ({profile})**\nAktuelles Modell: `{model}`\nAnbieter: `{provider}`\n\nAnbieter wählen:",
+    "tg.hermes_model_list_title": "🧠 **Modelle von {provider}** ({profile})\nAktuell: `{model}`\n\nModell wählen:",
+    "tg.hermes_model_switched": "✅ Modell für Profil `{profile}` geändert:\n• Anbieter: `{provider}`\n• Modell: `{model}`\n*(Mit Hermes config.yaml synchronisiert)*",
+    "tg.hermes_only_cmd": "ℹ️ Dieser Befehl ist nur für Bridges mit Hermes-Backend verfügbar.",
+    "tg.watch_antigravity_only": "ℹ️ Die Überwachung privater Chats (/watch) funktioniert nur im Antigravity-Thema.",
+    "tg.btn_close": "✖️ Schließen",
+    "tg.panel_closed": "✖️ Menü geschlossen.",
+    "tg.kb_hide": "🔽 Ausblenden",
+    "tg.kb_hidden_msg": "🔽 Untere Tastatur ausgeblendet. Alle Befehle sind im Menü verfügbar oder mit /kb wieder einblendbar.",
+    "tg.kb_shown_msg": "⌨️ Untere Tastatur eingeblendet.",
+    "tg.btn_toggle_kb_show": "⌨️ Tastatur zeigen",
+    "tg.btn_toggle_kb_hide": "🔽 Tastatur ausblenden",
+    "tg.status_hermes_block": "• Hermes-Profil: `{profile}`\n• Modell: `{model}` (`{provider}`)\n",
+    "tg.status_agent_hermes": "🤖 Hermes (Profil: {profile})",
+    "tg.status_agent_antigravity": "⚡ Antigravity",
+    "tg.status_model_line": "• Modell: {model} ({provider})\n",
+    "tg.chat_choose_scoped": "{agent} — aktiven Chat wählen:",
+    "cmd.topics": "🧵 Agenten-Themen (Einzelchat)",
+    "tg.btn_topics": "🧵 Agenten-Themen",
+    "tg.topics_menu_title": "🧵 **Telegram-Themen (Einzelbot für alle Agenten)**\n{route_info}\n\nJedes Thema führt einen eigenen Verlauf für seinen zugewiesenen Agenten und sein Profil.",
+    "tg.topics_auto_btn": "✨ Themen automatisch erstellen (Antigravity + Hermes)",
+    "tg.topics_bind_ag_btn": "⚡ Dieses Thema an Antigravity binden",
+    "tg.topics_bind_hermes_btn": "🤖 An Hermes binden ({profile})",
+    "tg.topics_created_ok": "✅ **Themen im Bot-Chat erstellt:**\n{list}\n\nÖffnen Sie einfach das gewünschte Thema und schreiben Sie dort — Antworten bleiben getrennt.",
+    "tg.topics_need_botfather": "⚠️ **Telegram hat die Themenerstellung abgelehnt:** `{error}`\n\nSo aktivieren Sie Themen für diesen Bot:\n1. **@BotFather** öffnen und unten links auf **Open** tippen (BotFather Mini App).\n2. Diesen Bot wählen → **Bot Settings** → **Threaded Mode** aktivieren.\n3. Danach erneut auf Themen erstellen tippen.",
+    "tg.topics_bound_ok": "✅ Dieses Thema ist jetzt mit `{target}` verknüpft.",
+    "tg.topics_not_in_topic": "ℹ️ Öffnen Sie zuerst ein Thema (oder nutzen Sie die automatische Erstellung).",
+    "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) arbeitet noch (Schritte: {steps}, ~{mins} Min.)…",
+    "tg.hermes_request_accepted": "⏳ Anfrage an Hermes (`{profile}`) übergeben, warte auf Antwort…",
 }

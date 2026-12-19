@@ -3,7 +3,7 @@
 ; destination directory picker, built-in setup hints, 3-way autostart choice, and clean uninstaller.
 
 #ifndef AppVersion
-  #define AppVersion "1.5.0"
+  #define AppVersion "1.6.0"
 #endif
 
 #ifndef SourceDir

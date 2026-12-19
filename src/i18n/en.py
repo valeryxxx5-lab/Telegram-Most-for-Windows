@@ -281,14 +281,17 @@ STRINGS = {
     "tg.session_autodiscover": "Auto-discover",
     "tg.session_unset": "Not set",
     "tg.status_text": (
-        "📊 **Telegram Most Diagnostics v{version}**\n"
-        "• Bridge: **{bridge_name}**\n"
-        "• Connection Status: `{status}`\n"
-        "• Session UUID: `{session_id}`\n"
-        "• REST/MCP Gateway: `127.0.0.1:{port}` (Active)\n"
-        "• Voice Replies: `{voice_state}`\n"
-        "• Interface Language: `{lang_name}`\n"
-        "• Outbox Queue: `{outbox_dir}`\n"
+        "📊 Telegram Most Diagnostics v{version}\n"
+        "• Agent: {agent}\n"
+        "• Chat: {chat_title}\n"
+        "{model_line}"
+        "──────────\n"
+        "• Connection Status: {status}\n"
+        "• Session UUID: {session_id}\n"
+        "• REST/MCP Gateway: 127.0.0.1:{port} (Active)\n"
+        "• Voice Replies: {voice_state}\n"
+        "• Interface Language: {lang_name}\n"
+        "• Outbox Queue: {outbox_dir}\n"
     ),
     "tg.voice_on": "Enabled",
     "tg.voice_off": "Disabled",
@@ -566,4 +569,49 @@ STRINGS = {
     "watcher.err_self_reaction": "Blocked self-targeted reaction attempt (Anti-Self-Target).",
     "watcher.err_self_message": "Blocked sending to Saved Messages / owner (Anti-Self-Target).",
     "watcher.err_flood_wait": "Telegram FloodWait restriction ({seconds}s).",
+
+    # --- Hermes Agent Backend (v1.5.1+) ---
+    "gui.bridge_backend": "Agent Backend:",
+    "gui.hermes_profile": "Hermes Profile:",
+    "cmd.profile": "👤 Hermes Profile",
+    "cmd.model": "🧠 Hermes Model",
+    "cmd.kb": "⌨️ Show/Hide Keyboard",
+    "tg.hermes_new_chat": "New Chat",
+    "tg.hermes_new_chat_btn": "➕ New Hermes Chat",
+    "tg.hermes_new_chat_msg": "✨ New Hermes chat mode enabled. Your next message will start a fresh session.",
+    "tg.hermes_err": "⚠️ Hermes error: {error}",
+    "tg.hermes_profile_btn": "👤 Profile: {profile}",
+    "tg.hermes_model_btn": "🧠 Model",
+    "tg.hermes_profile_menu": "👤 **Select Hermes Profile**\nCurrent profile: `{profile}`\n\nChoose a profile:",
+    "tg.hermes_profile_switched": "✅ Switched Hermes profile to `{profile}`.\nSelect a chat from this profile below:",
+    "tg.hermes_model_loading": "⏳ Loading Hermes model catalog (`{profile}`)...",
+    "tg.hermes_model_providers_title": "🧠 **Hermes Model Settings ({profile})**\nCurrent model: `{model}`\nProvider: `{provider}`\n\nSelect a provider:",
+    "tg.hermes_model_list_title": "🧠 **Models for {provider}** ({profile})\nCurrent: `{model}`\n\nSelect a model:",
+    "tg.hermes_model_switched": "✅ Updated model for profile `{profile}`:\n• Provider: `{provider}`\n• Model: `{model}`\n*(Synced with Hermes config.yaml)*",
+    "tg.hermes_only_cmd": "ℹ️ This command is only available for bridges using the Hermes backend.",
+    "tg.watch_antigravity_only": "ℹ️ Personal chat monitoring (/watch) is only available in the Antigravity topic.",
+    "tg.btn_close": "✖️ Close",
+    "tg.panel_closed": "✖️ Panel closed.",
+    "tg.kb_hide": "🔽 Hide",
+    "tg.kb_hidden_msg": "🔽 Bottom keyboard hidden. All commands remain available in the Menu button, or restore it with /kb.",
+    "tg.kb_shown_msg": "⌨️ Bottom keyboard shown.",
+    "tg.btn_toggle_kb_show": "⌨️ Show Keyboard",
+    "tg.btn_toggle_kb_hide": "🔽 Hide Keyboard",
+    "tg.status_hermes_block": "• Hermes Profile: `{profile}`\n• Model: `{model}` (`{provider}`)\n",
+    "tg.status_agent_hermes": "🤖 Hermes (profile: {profile})",
+    "tg.status_agent_antigravity": "⚡ Antigravity",
+    "tg.status_model_line": "• Model: {model} ({provider})\n",
+    "tg.chat_choose_scoped": "{agent} — choose active chat:",
+    "cmd.topics": "🧵 Agent Topics (Unified Chat)",
+    "tg.btn_topics": "🧵 Agent Topics",
+    "tg.topics_menu_title": "🧵 **Telegram Topics (Unified Multi-Agent Bot)**\n{route_info}\n\nEach topic keeps its own separate chat history for its assigned agent and profile.",
+    "tg.topics_auto_btn": "✨ Auto-Create Topics (Antigravity + Hermes)",
+    "tg.topics_bind_ag_btn": "⚡ Bind This Topic to Antigravity",
+    "tg.topics_bind_hermes_btn": "🤖 Bind to Hermes ({profile})",
+    "tg.topics_created_ok": "✅ **Topics created in this bot chat:**\n{list}\n\nOpen any topic from the list and message there directly — agent replies stay isolated per topic.",
+    "tg.topics_need_botfather": "⚠️ **Telegram rejected topic creation:** `{error}`\n\nTo enable separate threads in this bot:\n1. Open **@BotFather** and tap the blue **Open** button in the bottom-left (BotFather Mini App).\n2. Select this bot → **Bot Settings** → enable **Threaded Mode**.\n3. Tap Auto-Create Topics again.",
+    "tg.topics_bound_ok": "✅ This topic is now bound to: `{target}`.",
+    "tg.topics_not_in_topic": "ℹ️ Open a specific topic first (or use Auto-Create Topics).",
+    "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) is still working (steps: {steps}, ~{mins} min)…",
+    "tg.hermes_request_accepted": "⏳ Request sent to Hermes (`{profile}`), waiting for reply…",
 }

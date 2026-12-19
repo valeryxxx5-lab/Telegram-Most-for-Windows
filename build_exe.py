@@ -18,7 +18,7 @@ def _read_app_version(root: Path) -> str:
         m = re.search(r'^__version__\s*=\s*"([^"]+)"', updater_py.read_text(encoding="utf-8", errors="ignore"), re.MULTILINE)
         if m:
             return m.group(1).strip()
-    return "1.3.2"
+    return "1.6.0"
 
 
 def _write_version_info_file(root: Path, version_str: str) -> Path:
@@ -130,6 +130,8 @@ def build():
         "--hidden-import=src.services.media_library",
         "--hidden-import=src.services.system_media_controller",
         "--hidden-import=src.services.updater",
+        "--hidden-import=src.services.hermes_backend",
+        "--hidden-import=yaml",
         "--hidden-import=src.gateway.server",
         "--hidden-import=src.gateway.security",
         "--hidden-import=src.streaming.telegram_stream",

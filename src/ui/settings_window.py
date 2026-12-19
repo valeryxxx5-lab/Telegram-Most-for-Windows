@@ -16,6 +16,8 @@ import asyncio
 from typing import Optional, Callable, Any
 
 from src.config_manager import ConfigManager
+from src.services.hermes_backend import HermesBackend
+from src.services.updater import __version__ as APP_VERSION
 from src.utils.autostart import AutostartManager
 from src.ui.log_viewer import GLOBAL_LOG_HANDLER
 from src.i18n import t, SUPPORTED_LANGUAGES, LANGUAGE_CODES, get_language
@@ -148,7 +150,7 @@ class SettingsWindow:
         from tkinter import ttk
 
         self._ui_rendered_lang = get_language()
-        self.root.title(t("gui.window_title", version="1.5.0"))
+        self.root.title(t("gui.window_title", version=APP_VERSION))
 
         # Bottom Action Bar - Packed FIRST with side="bottom" so it is NEVER clipped!
         bottom_bar = ttk.Frame(self.root)
@@ -367,12 +369,39 @@ class SettingsWindow:
         self.chk_bridge_enabled = ttk.Checkbutton(content, text=t("gui.bridge_enabled"), variable=self.var_bridge_enabled)
         self.chk_bridge_enabled.grid(row=4, column=0, sticky="w", pady=(0, 4))
         
-        # Bridge Name
-        name_frame = ttk.Frame(content)
-        name_frame.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        # Bridge Name & Agent Backend
+        name_block = ttk.Frame(content)
+        name_block.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        name_frame = ttk.Frame(name_block)
+        name_frame.pack(fill="x", pady=(0, 4))
         ttk.Label(name_frame, text=t("gui.bridge_name")).pack(side="left", padx=(0, 8))
         self.var_bridge_name = tk.StringVar()
         ttk.Entry(name_frame, textvariable=self.var_bridge_name).pack(side="left", fill="x", expand=True)
+
+        backend_row = ttk.Frame(name_block)
+        backend_row.pack(fill="x")
+        ttk.Label(backend_row, text=t("gui.bridge_backend")).pack(side="left", padx=(0, 8))
+        self.var_backend_type = tk.StringVar(value="antigravity")
+        self.combo_backend = ttk.Combobox(
+            backend_row,
+            textvariable=self.var_backend_type,
+            values=["antigravity", "hermes"],
+            state="readonly",
+            width=13,
+        )
+        self.combo_backend.pack(side="left", padx=(0, 14))
+        ttk.Label(backend_row, text=t("gui.hermes_profile")).pack(side="left", padx=(0, 8))
+        self.var_hermes_profile = tk.StringVar(value="default")
+        self.combo_hermes_profile = ttk.Combobox(
+            backend_row,
+            textvariable=self.var_hermes_profile,
+            values=HermesBackend().list_profiles(),
+            state="disabled",
+            width=14,
+        )
+        self.combo_hermes_profile.pack(side="left")
+        self.combo_backend.bind("<<ComboboxSelected>>", self._on_backend_changed)
+        self.combo_hermes_profile.bind("<<ComboboxSelected>>", lambda _e: self._refresh_conversation_list())
 
         # 2. Allowed User ID
         uid_hdr_frame = ttk.Frame(content)
@@ -1050,6 +1079,18 @@ class SettingsWindow:
         if display_names:
             self.bridge_selector_combo.current(current_idx)
 
+    def _sync_backend_controls(self) -> None:
+        is_hermes = getattr(self, "var_backend_type", None) and self.var_backend_type.get().strip().lower() == "hermes"
+        if getattr(self, "combo_hermes_profile", None):
+            try:
+                self.combo_hermes_profile.configure(state="readonly" if is_hermes else "disabled")
+            except Exception:
+                pass
+
+    def _on_backend_changed(self, _event=None) -> None:
+        self._sync_backend_controls()
+        self._refresh_conversation_list()
+
     def _save_current_form_to_cache(self):
         if not self.current_bridge_id:
             return
@@ -1057,15 +1098,22 @@ class SettingsWindow:
         conv = self.var_conv_id.get().strip()
         if "(" in conv and ")" in conv:
             import re
-            m = re.search(r'\(([^)]+)\)', conv)
+            m = re.search(r'\(([^()]+)\)\s*$', conv)
             if m:
                 conv = m.group(1).strip()
+
+        backend_t = self.var_backend_type.get().strip().lower() if hasattr(self, "var_backend_type") else "antigravity"
+        hermes_prof = self.var_hermes_profile.get().strip() if hasattr(self, "var_hermes_profile") else ""
+        if hermes_prof.lower() == "default":
+            hermes_prof = ""
                 
         self._bridge_form_cache[self.current_bridge_id] = {
             "name": self.var_bridge_name.get().strip(),
             "bot_token": self.var_token.get().strip(),
             "enabled": self.var_bridge_enabled.get(),
-            "conversation_id": conv
+            "conversation_id": conv,
+            "backend_type": backend_t or "antigravity",
+            "hermes_profile": hermes_prof,
         }
 
     def _load_bridge_to_form(self, bridge_id: str):
@@ -1075,6 +1123,10 @@ class SettingsWindow:
             self.var_token.set(cache.get("bot_token", ""))
             self.var_bridge_enabled.set(cache.get("enabled", True))
             self.var_conv_id.set(cache.get("conversation_id", ""))
+            if hasattr(self, "var_backend_type"):
+                self.var_backend_type.set(cache.get("backend_type", "antigravity") or "antigravity")
+            if hasattr(self, "var_hermes_profile"):
+                self.var_hermes_profile.set(cache.get("hermes_profile") or "default")
         else:
             bridge = self.config.get_bridge_config(bridge_id)
             if bridge:
@@ -1082,13 +1134,22 @@ class SettingsWindow:
                 self.var_token.set(bridge.get("bot_token", ""))
                 self.var_bridge_enabled.set(bridge.get("enabled", True))
                 self.var_conv_id.set(bridge.get("conversation_id", ""))
+                if hasattr(self, "var_backend_type"):
+                    self.var_backend_type.set(bridge.get("backend_type", "antigravity") or "antigravity")
+                if hasattr(self, "var_hermes_profile"):
+                    self.var_hermes_profile.set(bridge.get("hermes_profile") or "default")
             else:
                 self.var_bridge_name.set("")
                 self.var_token.set("")
                 self.var_bridge_enabled.set(True)
                 self.var_conv_id.set("")
+                if hasattr(self, "var_backend_type"):
+                    self.var_backend_type.set("antigravity")
+                if hasattr(self, "var_hermes_profile"):
+                    self.var_hermes_profile.set("default")
         
         self.current_bridge_id = bridge_id
+        self._sync_backend_controls()
         self._refresh_conversation_list()
         self.lbl_token_status.configure(text="")
 
@@ -1267,28 +1328,36 @@ class SettingsWindow:
         )
 
     def _refresh_conversation_list(self) -> None:
-        """Populates the combobox dropdown with human-readable chat titles from Antigravity SQLite and profiles."""
+        """Populates the combobox dropdown with human-readable chat titles for Antigravity or Hermes."""
         try:
-            profile_items = [
-                f"{p.get('icon', '📁')} {p.get('name', 'Чат')} ({p.get('conversation_id', '')})"
-                for p in self.config.get_chat_profiles()
-            ]
-            all_vals = list(profile_items)
-
-            # Fetch human-readable conversation titles from SQLite
-            if hasattr(self.config, 'get_known_conversations'):
-                known = self.config.get_known_conversations()
-                for c in known:
-                    cid = c.get("conversation_id", "")
-                    title = c.get("title", cid)
-                    formatted = f"💬 {title} ({cid})"
-                    if not any(cid in p for p in all_vals):
-                        all_vals.append(formatted)
+            is_hermes = hasattr(self, "var_backend_type") and self.var_backend_type.get().strip().lower() == "hermes"
+            if is_hermes:
+                prof = self.var_hermes_profile.get().strip() if hasattr(self, "var_hermes_profile") else ""
+                if prof.lower() == "default":
+                    prof = ""
+                sessions = HermesBackend().list_sessions(profile=prof, limit=30)
+                all_vals = [f"💬 {s['title']} ({s['session_id']})" for s in sessions]
             else:
-                convs = self.config.find_active_brain_conversations()
-                for c in convs:
-                    if not any(c in p for p in all_vals):
-                        all_vals.append(c)
+                profile_items = [
+                    f"{p.get('icon', '📁')} {p.get('name', 'Чат')} ({p.get('conversation_id', '')})"
+                    for p in self.config.get_chat_profiles()
+                ]
+                all_vals = list(profile_items)
+
+                # Fetch human-readable conversation titles from SQLite
+                if hasattr(self.config, 'get_known_conversations'):
+                    known = self.config.get_known_conversations()
+                    for c in known:
+                        cid = c.get("conversation_id", "")
+                        title = c.get("title", cid)
+                        formatted = f"💬 {title} ({cid})"
+                        if not any(cid in p for p in all_vals):
+                            all_vals.append(formatted)
+                else:
+                    convs = self.config.find_active_brain_conversations()
+                    for c in convs:
+                        if not any(c in p for p in all_vals):
+                            all_vals.append(c)
 
             current = self.var_conv_id.get().strip()
             matched_formatted = None
@@ -1309,7 +1378,15 @@ class SettingsWindow:
 
     def _auto_find_conversation(self) -> None:
         import tkinter.messagebox as mb
-        convs = self.config.find_active_brain_conversations()
+        is_hermes = hasattr(self, "var_backend_type") and self.var_backend_type.get().strip().lower() == "hermes"
+        if is_hermes:
+            prof = self.var_hermes_profile.get().strip() if hasattr(self, "var_hermes_profile") else ""
+            if prof.lower() == "default":
+                prof = ""
+            sessions = HermesBackend().list_sessions(profile=prof, limit=1)
+            convs = [sessions[0]["session_id"]] if sessions else []
+        else:
+            convs = self.config.find_active_brain_conversations()
         if convs:
             latest = convs[0]
             self.var_conv_id.set(latest)
@@ -1400,6 +1477,7 @@ class SettingsWindow:
                 pass
         
         # Apply all bridge updates
+        self._save_current_form_to_cache()
         for b_id, updates in self._bridge_form_cache.items():
             self.config.update_bridge_config(b_id, updates)
 
@@ -1420,12 +1498,13 @@ class SettingsWindow:
                 self.app.updater.set_auto_check_enabled(self.var_auto_update.get())
         self.config.set("voice_enabled", self.var_voice.get(), auto_save=True) # last save true
         
-        # For legacy fallback, use current bridge data
+        # For legacy fallback, use current bridge data (only for Antigravity bridges)
         if self.current_bridge_id in self._bridge_form_cache:
             current_cache = self._bridge_form_cache[self.current_bridge_id]
             self.config.set("bot_token", current_cache.get("bot_token", ""), auto_save=False)
-            self.config.set("conversation_id", current_cache.get("conversation_id", ""), auto_save=False)
-            self.config.set("active_conversation_id", current_cache.get("conversation_id", ""), auto_save=True)
+            if current_cache.get("backend_type", "antigravity") != "hermes":
+                self.config.set("conversation_id", current_cache.get("conversation_id", ""), auto_save=False)
+                self.config.set("active_conversation_id", current_cache.get("conversation_id", ""), auto_save=True)
 
         # Update Windows Registry
         AutostartManager.set_autostart(self.var_autostart.get())

@@ -252,7 +252,7 @@ STRINGS = {
 
     # --- Telegram Slash Commands (/setMyCommands) ---
     "cmd.remote": "🎛 Универсальный пульт (Кино ⟷ Музыка)",
-    "cmd.music": "🎵 Музыкальный пульт (Яндекс Музыка / Spotify)",
+    "cmd.music": "🎵 Музыкальный пульт (Яндекс / YouTube / Spotify)",
     "cmd.movies": "📁 Проводник медиатеки (Фильмы и Сериалы)",
     "cmd.media": "📂 Открыть медиатеку",
     "cmd.watch": "👁️ Мониторинг личных чатов",
@@ -283,14 +283,17 @@ STRINGS = {
     "tg.session_autodiscover": "Автопоиск",
     "tg.session_unset": "Не задан",
     "tg.status_text": (
-        "📊 **Диагностика Telegram Most v{version}**\n"
-        "• Мост: **{bridge_name}**\n"
-        "• Статус соединения: `{status}`\n"
-        "• Сессия UUID: `{session_id}`\n"
-        "• REST/MCP Шлюз: `127.0.0.1:{port}` (Активен)\n"
-        "• Голосовые ответы: `{voice_state}`\n"
-        "• Язык интерфейса: `{lang_name}`\n"
-        "• Очередь Outbox: `{outbox_dir}`\n"
+        "📊 Диагностика Telegram Most v{version}\n"
+        "• Агент: {agent}\n"
+        "• Чат: {chat_title}\n"
+        "{model_line}"
+        "──────────\n"
+        "• Статус соединения: {status}\n"
+        "• Сессия UUID: {session_id}\n"
+        "• REST/MCP Шлюз: 127.0.0.1:{port} (Активен)\n"
+        "• Голосовые ответы: {voice_state}\n"
+        "• Язык интерфейса: {lang_name}\n"
+        "• Очередь Outbox: {outbox_dir}\n"
     ),
     "tg.voice_on": "Включены",
     "tg.voice_off": "Выключены",
@@ -441,7 +444,7 @@ STRINGS = {
     "remote.pot_btn_close_player": "🛑 Закрыть плеер",
     "remote.btn_refresh_status": "🔄 Обновить статус",
     "remote.btn_hide": "✖️ Скрыть пульт",
-    "remote.btn_to_music": "🎵 Переключить на Музыку (Яндекс/Spotify)",
+    "remote.btn_to_music": "🎵 Музыка (Яндекс / YouTube / Spotify)",
     "remote.btn_to_cinema": "🎬 Переключить на Кино (PotPlayer)",
     "remote.sys_btn_prev": "⏮️ Пред. трек",
     "remote.sys_btn_play_pause": "⏯️ Плей / Пауза",
@@ -472,7 +475,7 @@ STRINGS = {
     "remote.sys_cmd_exit_fullscreen": "↙️ Выход из полного экрана (Esc)",
     "remote.sys_err_no_browser": "⚠️ Окно браузера с YouTube не найдено",
     "remote.sys_track_idle": "Фоновый плеер не обнаружен (кнопки управляют системным звуком)",
-    "remote.toast_mode_music": "🎵 Режим: Музыка (Яндекс / Spotify)",
+    "remote.toast_mode_music": "🎵 Режим: Музыка (Яндекс / YouTube / Spotify)",
     "remote.toast_mode_cinema": "🎬 Режим: Кино (PotPlayer)",
     "remote.toast_hidden": "Пульт скрыт",
     "remote.toast_refreshed": "Статус обновлен",
@@ -568,4 +571,49 @@ STRINGS = {
     "watcher.err_self_reaction": "Заблокирована попытка поставить реакцию самому себе (Anti-Self-Target).",
     "watcher.err_self_message": "Заблокирована отправка самому себе в «Избранное» (Anti-Self-Target).",
     "watcher.err_flood_wait": "Ограничение Telegram FloodWait ({seconds} сек).",
+
+    # --- Hermes Agent Backend (v1.5.1+) ---
+    "gui.bridge_backend": "Агент (Backend):",
+    "gui.hermes_profile": "Профиль Hermes:",
+    "cmd.profile": "👤 Профиль Hermes",
+    "cmd.model": "🧠 Модель Hermes",
+    "cmd.kb": "⌨️ Показать/скрыть кнопки",
+    "tg.hermes_new_chat": "Новый чат",
+    "tg.hermes_new_chat_btn": "➕ Новый чат Hermes",
+    "tg.hermes_new_chat_msg": "✨ Режим нового чата Hermes активирован. Следующее сообщение начнёт новую сессию.",
+    "tg.hermes_err": "⚠️ Ошибка Hermes: {error}",
+    "tg.hermes_profile_btn": "👤 Профиль: {profile}",
+    "tg.hermes_model_btn": "🧠 Модель",
+    "tg.hermes_profile_menu": "👤 **Выбор профиля Hermes**\nТекущий профиль: `{profile}`\n\nВыберите профиль:",
+    "tg.hermes_profile_switched": "✅ Профиль Hermes переключён на `{profile}`.\nВыберите чат этого профиля ниже:",
+    "tg.hermes_model_loading": "⏳ Загружаю каталог моделей Hermes (`{profile}`)...",
+    "tg.hermes_model_providers_title": "🧠 **Настройка модели Hermes ({profile})**\nТекущая модель: `{model}`\nПровайдер: `{provider}`\n\nВыберите провайдера:",
+    "tg.hermes_model_list_title": "🧠 **Модели провайдера {provider}** ({profile})\nТекущая: `{model}`\n\nВыберите модель:",
+    "tg.hermes_model_switched": "✅ Модель профиля `{profile}` изменена:\n• Провайдер: `{provider}`\n• Модель: `{model}`\n*(Синхронизировано с config.yaml Гермеса)*",
+    "tg.hermes_only_cmd": "ℹ️ Эта команда доступна только для мостов с бэкендом Hermes.",
+    "tg.watch_antigravity_only": "ℹ️ Мониторинг личных чатов (/watch) работает только в теме Antigravity.",
+    "tg.btn_close": "✖️ Закрыть",
+    "tg.panel_closed": "✖️ Меню закрыто.",
+    "tg.kb_hide": "🔽 Скрыть",
+    "tg.kb_hidden_msg": "🔽 Нижняя панель скрыта. Все команды доступны в кнопке «Меню» или верните панель командой /kb.",
+    "tg.kb_shown_msg": "⌨️ Нижняя панель кнопок показана.",
+    "tg.btn_toggle_kb_show": "⌨️ Показать панель",
+    "tg.btn_toggle_kb_hide": "🔽 Скрыть панель",
+    "tg.status_hermes_block": "• Профиль Hermes: `{profile}`\n• Модель: `{model}` (`{provider}`)\n",
+    "tg.status_agent_hermes": "🤖 Hermes (профиль: {profile})",
+    "tg.status_agent_antigravity": "⚡ Antigravity",
+    "tg.status_model_line": "• Модель: {model} ({provider})\n",
+    "tg.chat_choose_scoped": "{agent} — выберите активный чат:",
+    "cmd.topics": "🧵 Темы агентов (Единый чат)",
+    "tg.btn_topics": "🧵 Темы агентов",
+    "tg.topics_menu_title": "🧵 **Темы Telegram (Единый бот для всех агентов)**\n{route_info}\n\nКаждая тема хранит свою независимую ленту истории для выбранного агента и профиля.",
+    "tg.topics_auto_btn": "✨ Автосоздать темы (Antigravity + Hermes)",
+    "tg.topics_bind_ag_btn": "⚡ Привязать эту тему к Antigravity",
+    "tg.topics_bind_hermes_btn": "🤖 Привязать к Hermes ({profile})",
+    "tg.topics_created_ok": "✅ **Темы созданы в чате с ботом:**\n{list}\n\nОткройте нужную тему в списке и пишите прямо туда — ответы агентов больше не пересекаются.",
+    "tg.topics_need_botfather": "⚠️ **Telegram отклонил создание тем:** `{error}`\n\nЧтобы включить отдельные ленты в этом боте:\n1. Откройте **@BotFather** и нажмите синюю кнопку **Open / Открыть** внизу слева (мини-приложение BotFather).\n2. Выберите этого бота → **Bot Settings** → включите **Threaded Mode**.\n3. Нажмите кнопку автосоздания тем ещё раз.",
+    "tg.topics_bound_ok": "✅ Эта тема привязана к: `{target}`.",
+    "tg.topics_not_in_topic": "ℹ️ Сначала зайдите внутрь нужной темы (или нажмите автосоздание тем).",
+    "tg.hermes_working_progress": "⏳ Гермес (`{profile}`) ещё выполняет задачу (шагов: {steps}, ~{mins} мин)…",
+    "tg.hermes_request_accepted": "⏳ Запрос передан Гермесу (`{profile}`), ожидаю ответ…",
 }

@@ -1,4 +1,4 @@
-﻿Добро пожаловать в мастер установки Telegram Most for Windows v1.5.0!
+﻿Добро пожаловать в мастер установки Telegram Most for Windows v1.6.0!
 
 Telegram Most for Windows — это автономный системный шлюз для Windows 10/11, объединяющий Telegram Bot API, MTProto Userbot, локальный защищённый REST/MCP-шлюз (127.0.0.1), пульт PotPlayer / музыки и проводник медиатеки.
 

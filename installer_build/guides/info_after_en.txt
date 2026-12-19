@@ -1,4 +1,4 @@
-﻿Telegram Most for Windows v1.5.0 installation is complete! Quick-Start Hints:
+﻿Telegram Most for Windows v1.6.0 installation is complete! Quick-Start Hints:
 
 1. Finding the System Tray Icon:
    • When launched, Telegram Most runs quietly in the Windows notification area (check the "^" hidden icons overflow near the clock): Yellow = Connecting, Green = Active, Red = Configuration required.

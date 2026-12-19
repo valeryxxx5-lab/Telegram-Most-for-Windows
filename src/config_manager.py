@@ -356,7 +356,7 @@ class ConfigManager:
             if "bridges" in save_dict and isinstance(save_dict["bridges"], list):
                 encrypted_bridges = []
                 for b in save_dict["bridges"]:
-                    b_copy = dict(b)
+                    b_copy = copy.deepcopy(b)
                     if b_copy.get("bot_token"):
                         enc = protect_secret(b_copy["bot_token"])
                         if enc:
@@ -578,13 +578,13 @@ class ConfigManager:
         """Returns a copy of the bridges list."""
         with self._lock:
             bridges = self._config.get("bridges", [])
-            return [dict(b) for b in bridges]
+            return [copy.deepcopy(b) for b in bridges]
 
     def get_bridge_config(self, bridge_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             for b in self._config.get("bridges", []):
                 if b.get("id") == bridge_id:
-                    return dict(b)
+                    return copy.deepcopy(b)
             return None
 
     def update_bridge_config(self, bridge_id: str, updates: Dict[str, Any]) -> None:
@@ -592,10 +592,10 @@ class ConfigManager:
             bridges = self._config.get("bridges", [])
             for b in bridges:
                 if b.get("id") == bridge_id:
-                    allowed_keys = ["name", "enabled", "bot_token", "conversation_id", "outbox_dir"]
+                    allowed_keys = ["name", "enabled", "bot_token", "conversation_id", "outbox_dir", "backend_type", "hermes_profile", "hide_reply_keyboard", "thread_routes"]
                     for k in allowed_keys:
                         if k in updates:
-                            b[k] = updates[k]
+                            b[k] = copy.deepcopy(updates[k])
                     self.save()
                     return
 
@@ -608,7 +608,11 @@ class ConfigManager:
                 "enabled": new_bridge.get("enabled", True),
                 "bot_token": new_bridge.get("bot_token", ""),
                 "conversation_id": new_bridge.get("conversation_id", ""),
-                "outbox_dir": new_bridge.get("outbox_dir", str(self.outbox_dir / new_id))
+                "outbox_dir": new_bridge.get("outbox_dir", str(self.outbox_dir / new_id)),
+                "backend_type": new_bridge.get("backend_type", "antigravity"),
+                "hermes_profile": new_bridge.get("hermes_profile", ""),
+                "hide_reply_keyboard": bool(new_bridge.get("hide_reply_keyboard", False)),
+                "thread_routes": copy.deepcopy(new_bridge.get("thread_routes") or {}),
             }
             bridges = self._config.get("bridges", [])
             bridges.append(bridge_entry)

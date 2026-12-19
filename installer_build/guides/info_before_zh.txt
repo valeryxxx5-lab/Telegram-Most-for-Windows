@@ -1,4 +1,4 @@
-﻿欢迎使用 Telegram Most for Windows v1.5.0 安装向导！
+﻿欢迎使用 Telegram Most for Windows v1.6.0 安装向导！
 
 Telegram Most for Windows 是一款面向 Windows 10/11 的自主运行系统级网关，集成了 Telegram Bot API、MTProto Userbot、本机 fail-closed REST/MCP 网关 (127.0.0.1)、PotPlayer / 系统媒体遥控器以及本地媒体库浏览器。
 

@@ -281,14 +281,17 @@ STRINGS = {
     "tg.session_autodiscover": "Detección automática",
     "tg.session_unset": "No configurado",
     "tg.status_text": (
-        "📊 **Diagnóstico de Telegram Most v{version}**\n"
-        "• Puente: **{bridge_name}**\n"
-        "• Estado de conexión: `{status}`\n"
-        "• UUID de sesión: `{session_id}`\n"
-        "• Pasarela REST/MCP: `127.0.0.1:{port}` (Activa)\n"
-        "• Respuestas de voz: `{voice_state}`\n"
-        "• Idioma de interfaz: `{lang_name}`\n"
-        "• Cola Outbox: `{outbox_dir}`\n"
+        "📊 Diagnóstico de Telegram Most v{version}\n"
+        "• Agente: {agent}\n"
+        "• Chat: {chat_title}\n"
+        "{model_line}"
+        "──────────\n"
+        "• Estado de conexión: {status}\n"
+        "• UUID de sesión: {session_id}\n"
+        "• Pasarela REST/MCP: 127.0.0.1:{port} (Activa)\n"
+        "• Respuestas de voz: {voice_state}\n"
+        "• Idioma de interfaz: {lang_name}\n"
+        "• Cola Outbox: {outbox_dir}\n"
     ),
     "tg.voice_on": "Activadas",
     "tg.voice_off": "Desactivadas",
@@ -383,7 +386,7 @@ STRINGS = {
     "tg.chat_btn_pin": "➕ Fijar",
     "tg.chat_btn_unpin": "➖ Desfijar",
     "tg.chat_btn_refresh": "🔄 Actualizar",
-    "tg.chat_btn_all": "📚 Todos los chats (BD)",
+    "tg.chat_btn_all": "📚 Todos los chats de Antigravity (BD)",
     "tg.chat_btn_unpin_item": "❌ Desfijar: {name}",
     "tg.chat_btn_back": "◀️ Atrás",
     "tg.chat_btn_prev": "⬅️ Ant.",
@@ -566,4 +569,49 @@ STRINGS = {
     "watcher.err_self_reaction": "Bloqueado intento de reacción hacia uno mismo (Anti-Self-Target).",
     "watcher.err_self_message": "Bloqueado envío a Mensajes guardados / propietario (Anti-Self-Target).",
     "watcher.err_flood_wait": "Restricción Telegram FloodWait ({seconds}s).",
+
+    # --- Hermes Agent Backend (v1.5.1+) ---
+    "gui.bridge_backend": "Backend de agente:",
+    "gui.hermes_profile": "Perfil de Hermes:",
+    "cmd.profile": "👤 Perfil de Hermes",
+    "cmd.model": "🧠 Modelo de Hermes",
+    "cmd.kb": "⌨️ Mostrar/ocultar teclado",
+    "tg.hermes_new_chat": "Nuevo chat",
+    "tg.hermes_new_chat_btn": "➕ Nuevo chat Hermes",
+    "tg.hermes_new_chat_msg": "✨ Modo de nuevo chat Hermes activado. Tu próximo mensaje iniciará una nueva sesión.",
+    "tg.hermes_err": "⚠️ Error de Hermes: {error}",
+    "tg.hermes_profile_btn": "👤 Perfil: {profile}",
+    "tg.hermes_model_btn": "🧠 Modelo",
+    "tg.hermes_profile_menu": "👤 **Seleccionar perfil de Hermes**\nPerfil actual: `{profile}`\n\nElige un perfil:",
+    "tg.hermes_profile_switched": "✅ Perfil de Hermes cambiado a `{profile}`.\nElige un chat de este perfil abajo:",
+    "tg.hermes_model_loading": "⏳ Cargando catálogo de modelos de Hermes (`{profile}`)...",
+    "tg.hermes_model_providers_title": "🧠 **Modelo de Hermes ({profile})**\nModelo actual: `{model}`\nProveedor: `{provider}`\n\nElige un proveedor:",
+    "tg.hermes_model_list_title": "🧠 **Modelos de {provider}** ({profile})\nActual: `{model}`\n\nElige un modelo:",
+    "tg.hermes_model_switched": "✅ Modelo del perfil `{profile}` actualizado:\n• Proveedor: `{provider}`\n• Modelo: `{model}`\n*(Sincronizado con config.yaml de Hermes)*",
+    "tg.hermes_only_cmd": "ℹ️ Este comando solo está disponible para puentes con backend Hermes.",
+    "tg.watch_antigravity_only": "ℹ️ La supervisión de chats personales (/watch) solo está disponible en el tema de Antigravity.",
+    "tg.btn_close": "✖️ Cerrar",
+    "tg.panel_closed": "✖️ Panel cerrado.",
+    "tg.kb_hide": "🔽 Ocultar",
+    "tg.kb_hidden_msg": "🔽 Teclado inferior oculto. Todos los comandos siguen en el botón Menú, o usa /kb para mostrarlo.",
+    "tg.kb_shown_msg": "⌨️ Teclado inferior visible.",
+    "tg.btn_toggle_kb_show": "⌨️ Mostrar teclado",
+    "tg.btn_toggle_kb_hide": "🔽 Ocultar teclado",
+    "tg.status_hermes_block": "• Perfil Hermes: `{profile}`\n• Modelo: `{model}` (`{provider}`)\n",
+    "tg.status_agent_hermes": "🤖 Hermes (perfil: {profile})",
+    "tg.status_agent_antigravity": "⚡ Antigravity",
+    "tg.status_model_line": "• Modelo: {model} ({provider})\n",
+    "tg.chat_choose_scoped": "{agent} — elige el chat activo:",
+    "cmd.topics": "🧵 Temas de agentes (Chat único)",
+    "tg.btn_topics": "🧵 Temas de agentes",
+    "tg.topics_menu_title": "🧵 **Temas de Telegram (Bot unificado para agentes)**\n{route_info}\n\nCada tema mantiene su propio historial independiente para su agente y perfil asignado.",
+    "tg.topics_auto_btn": "✨ Crear temas automáticamente (Antigravity + Hermes)",
+    "tg.topics_bind_ag_btn": "⚡ Vincular este tema a Antigravity",
+    "tg.topics_bind_hermes_btn": "🤖 Vincular a Hermes ({profile})",
+    "tg.topics_created_ok": "✅ **Temas creados en este chat del bot:**\n{list}\n\nAbre cualquier tema y escribe ahí directamente: las respuestas quedarán separadas.",
+    "tg.topics_need_botfather": "⚠️ **Telegram rechazó la creación de temas:** `{error}`\n\nPara activar hilos en este bot:\n1. Abre **@BotFather** y pulsa el botón azul **Open** abajo a la izquierda (Mini App de BotFather).\n2. Elige este bot → **Bot Settings** → activa **Threaded Mode**.\n3. Pulsa otra vez en crear temas automáticamente.",
+    "tg.topics_bound_ok": "✅ Este tema ha quedado vinculado a: `{target}`.",
+    "tg.topics_not_in_topic": "ℹ️ Entra primero en un tema concreto (o usa la creación automática).",
+    "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) sigue trabajando (pasos: {steps}, ~{mins} min)…",
+    "tg.hermes_request_accepted": "⏳ Solicitud enviada a Hermes (`{profile}`), esperando respuesta…",
 }
