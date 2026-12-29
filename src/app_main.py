@@ -1154,6 +1154,32 @@ class TelegramMostApplication:
             except Exception as e:
                 logger.debug(f"Bridge {br.bridge_id} language sync failed: {e}")
 
+    def _get_primary_bridge(self, require_active: bool = False):
+        """Deterministically selects the primary bridge following config order, then sorted IDs."""
+        bridges_cfg = self.config_manager.get("bridges", []) if hasattr(self.config_manager, "get") else []
+        ordered_ids: List[str] = []
+        if isinstance(bridges_cfg, list):
+            for entry in bridges_cfg:
+                if isinstance(entry, dict) and entry.get("enabled", True) is not False and entry.get("id"):
+                    ordered_ids.append(str(entry["id"]))
+            for entry in bridges_cfg:
+                if isinstance(entry, dict) and entry.get("id") and str(entry["id"]) not in ordered_ids:
+                    ordered_ids.append(str(entry["id"]))
+        for bid in sorted(self.bridges.keys()):
+            if bid not in ordered_ids:
+                ordered_ids.append(bid)
+
+        for bid in ordered_ids:
+            br = self.bridges.get(bid)
+            if not br or not getattr(br, "loop", None):
+                continue
+            if require_active:
+                st_val = getattr(getattr(br, "status", None), "value", "")
+                if st_val != "ACTIVE":
+                    continue
+            return br
+        return None
+
     def _on_update_available(self, info) -> None:
         """Invoked when a new release is detected by AutoUpdateService."""
         if self.tray:
@@ -1161,7 +1187,7 @@ class TelegramMostApplication:
                 t("tray.update_notify_title"),
                 t("tray.update_notify_body", version=info.version)
             )
-        primary_bridge = next(iter(self.bridges.values()), None)
+        primary_bridge = self._get_primary_bridge(require_active=True) or self._get_primary_bridge(require_active=False)
         if primary_bridge and primary_bridge.loop and self.config_manager.allowed_user_id and self.updater:
             text, markup = self.updater.format_telegram_notification(info)
             asyncio.run_coroutine_threadsafe(
@@ -1199,29 +1225,53 @@ class TelegramMostApplication:
             if not target_chat:
                 return
 
+            target_bridge_id = str(marker.get("bridge_id") or "").strip() or None
+            target_thread_id = marker.get("message_thread_id")
+            known_cfg_ids = set()
+            bridges_cfg = self.config_manager.get("bridges", []) if hasattr(self.config_manager, "get") else []
+            if isinstance(bridges_cfg, list):
+                known_cfg_ids = {str(b.get("id")) for b in bridges_cfg if isinstance(b, dict) and b.get("id")}
+            wait_for_target = bool(target_bridge_id and (target_bridge_id in self.bridges or target_bridge_id in known_cfg_ids))
+
             deadline = time.time() + 25.0
             chosen_bridge = None
             while time.time() < deadline and not self._shutdown_event.is_set():
-                bridges_list = list(self.bridges.values())
-                for br in bridges_list:
-                    st_val = getattr(getattr(br, "status", None), "value", "")
-                    if br and br.loop and st_val == "ACTIVE":
-                        chosen_bridge = br
+                if wait_for_target and target_bridge_id:
+                    cand = self.bridges.get(target_bridge_id)
+                    if cand and getattr(cand, "loop", None):
+                        st_val = getattr(getattr(cand, "status", None), "value", "")
+                        if st_val == "ACTIVE":
+                            chosen_bridge = cand
+                            break
+                else:
+                    cand = self._get_primary_bridge(require_active=True)
+                    if cand:
+                        chosen_bridge = cand
                         break
-                if chosen_bridge:
-                    break
                 time.sleep(0.5)
 
+            if not chosen_bridge and target_bridge_id:
+                cand = self.bridges.get(target_bridge_id)
+                if cand and getattr(cand, "loop", None):
+                    chosen_bridge = cand
+
             if not chosen_bridge:
-                for br in list(self.bridges.values()):
-                    if br and br.loop:
-                        chosen_bridge = br
-                        break
+                chosen_bridge = self._get_primary_bridge(require_active=True) or self._get_primary_bridge(require_active=False)
 
             if chosen_bridge and chosen_bridge.loop:
+                send_kwargs: Dict[str, Any] = {}
+                if (
+                    target_bridge_id
+                    and getattr(chosen_bridge, "bridge_id", None) == target_bridge_id
+                    and target_thread_id is not None
+                ):
+                    if hasattr(chosen_bridge, "_thread_kw"):
+                        send_kwargs.update(chosen_bridge._thread_kw(target_thread_id))
+                    else:
+                        send_kwargs["message_thread_id"] = target_thread_id
                 try:
                     fut = asyncio.run_coroutine_threadsafe(
-                        chosen_bridge.send_telegram_message(target_chat, msg_text),
+                        chosen_bridge.send_telegram_message(target_chat, msg_text, **send_kwargs),
                         chosen_bridge.loop,
                     )
                     fut.result(timeout=15.0)
@@ -1267,10 +1317,14 @@ class TelegramMostApplication:
                             t("gui.upd_downloading", version=info.version, pct=0),
                         )
                     zip_path = self.updater.download_and_verify_sync(info)
-                    self.updater.launch_installer_and_shutdown(
-                        zip_path,
-                        target_version=info.version,
-                    )
+                    primary_bridge = self._get_primary_bridge(require_active=True) or self._get_primary_bridge(require_active=False)
+                    launch_kw: Dict[str, Any] = {"target_version": info.version}
+                    allowed_uid = getattr(self.config_manager, "allowed_user_id", None)
+                    if allowed_uid:
+                        launch_kw["notify_chat_id"] = allowed_uid
+                    if primary_bridge and getattr(primary_bridge, "bridge_id", None):
+                        launch_kw["notify_bridge_id"] = primary_bridge.bridge_id
+                    self.updater.launch_installer_and_shutdown(zip_path, **launch_kw)
             else:
                 if self.tray:
                     self.tray.notify_threadsafe(

@@ -691,7 +691,62 @@ class AutoUpdateService:
             return Path(self.config_manager.base_dir) / "update_pending.json"
         return self.temp_update_dir / "update_pending.json"
 
-    def write_post_update_marker(self, target_version: str, notify_chat_id: Optional[int] = None) -> Path:
+    def cleanup_old_backups(self, keep: int = 1, keep_version: Optional[str] = None) -> List[str]:
+        """Removes stale backup_v* directories in install_dir, keeping at most `keep` backups."""
+        removed: List[str] = []
+        if keep < 0 or not self.install_dir or not self.install_dir.is_dir():
+            return removed
+        try:
+            candidates: List[Path] = []
+            for entry in self.install_dir.iterdir():
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                if entry.name.lower().startswith("backup_v"):
+                    candidates.append(entry)
+        except OSError as err:
+            logger.debug(f"Could not scan backup_v* directories in {self.install_dir}: {err}")
+            return removed
+
+        if len(candidates) <= keep:
+            return removed
+
+        preferred_name = f"backup_v{str(keep_version).lstrip('vV')}".lower() if keep_version else ""
+        ordered: List[Path] = []
+        for entry in sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True):
+            ordered.append(entry)
+
+        kept: List[Path] = []
+        if keep >= 1 and preferred_name:
+            for entry in ordered:
+                if entry.name.lower() == preferred_name:
+                    kept.append(entry)
+                    break
+        for entry in ordered:
+            if len(kept) >= keep:
+                break
+            if entry not in kept:
+                kept.append(entry)
+
+        kept_set = {p.resolve() for p in kept}
+        for entry in ordered:
+            if entry.resolve() in kept_set:
+                continue
+            try:
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed.append(entry.name)
+                    logger.info(f"Removed old backup directory: {entry.name}")
+            except Exception as rm_err:
+                logger.debug(f"Could not remove old backup directory {entry}: {rm_err}")
+        return removed
+
+    def write_post_update_marker(
+        self,
+        target_version: str,
+        notify_chat_id: Optional[int] = None,
+        notify_bridge_id: Optional[str] = None,
+        notify_thread_id: Optional[int] = None,
+    ) -> Path:
         """Persists a marker before shutdown so the restarted app reports update success/rollback."""
         marker_path = self._get_post_update_marker_path()
         marker_path.parent.mkdir(parents=True, exist_ok=True)
@@ -700,6 +755,8 @@ class AutoUpdateService:
             "target_version": str(target_version).lstrip("vV"),
             "ts": time.time(),
             "chat_id": notify_chat_id,
+            "bridge_id": notify_bridge_id,
+            "message_thread_id": notify_thread_id,
         }
         tmp_path = marker_path.with_suffix(".json.tmp")
         with open(tmp_path, "w", encoding="utf-8") as f:
@@ -738,12 +795,19 @@ class AutoUpdateService:
             updated_ok = not is_newer_version(cur_ver, target_ver)
         except ValueError:
             updated_ok = (cur_ver == target_ver)
+        if updated_ok:
+            try:
+                self.cleanup_old_backups(keep=1, keep_version=from_ver or None)
+            except Exception as cl_err:
+                logger.debug(f"Post-update backup cleanup skipped: {cl_err}")
         return {
             "status": "updated" if updated_ok else "rollback",
             "from_version": from_ver,
             "target_version": target_ver,
             "current_version": cur_ver,
             "chat_id": data.get("chat_id"),
+            "bridge_id": data.get("bridge_id"),
+            "message_thread_id": data.get("message_thread_id"),
         }
 
     def launch_installer_and_shutdown(
@@ -753,6 +817,8 @@ class AutoUpdateService:
         target_pid: Optional[int] = None,
         target_version: Optional[str] = None,
         notify_chat_id: Optional[int] = None,
+        notify_bridge_id: Optional[str] = None,
+        notify_thread_id: Optional[int] = None,
     ) -> List[str]:
         """
         Spawns wscript.exe tools/apply_update.vbs as a detached process and triggers graceful shutdown.
@@ -789,7 +855,12 @@ class AutoUpdateService:
             resolved_target = cached.version if cached else None
         if resolved_target:
             try:
-                self.write_post_update_marker(resolved_target, notify_chat_id=notify_chat_id)
+                self.write_post_update_marker(
+                    resolved_target,
+                    notify_chat_id=notify_chat_id,
+                    notify_bridge_id=notify_bridge_id,
+                    notify_thread_id=notify_thread_id,
+                )
             except Exception as mk_err:
                 logger.warning(f"Could not write post-update marker: {mk_err}")
 

@@ -233,14 +233,29 @@ ElseIf objFSO.FileExists(exePath) Then
 End If
 
 ' ----------------------------------------------------------------------------
-' STEP 6: Cleanup temporary update staging files
+' STEP 6: Cleanup temporary update staging files & rotate old backups (keep=1)
 ' ----------------------------------------------------------------------------
 WriteLog "Cleaning up temporary files..."
 If objFSO.FolderExists(stagingDir) Then
     objFSO.DeleteFolder stagingDir, True
 End If
-If Not updateFailed And objFSO.FileExists(zipPath) Then
-    objFSO.DeleteFile zipPath, True
+If Not updateFailed Then
+    If objFSO.FileExists(zipPath) Then
+        objFSO.DeleteFile zipPath, True
+    End If
+    Dim subDir, keepBackupName
+    keepBackupName = LCase("backup_v" & currentVer)
+    For Each subDir In objFSO.GetFolder(installDir).SubFolders
+        If Left(LCase(subDir.Name), 8) = "backup_v" And LCase(subDir.Name) <> keepBackupName Then
+            objFSO.DeleteFolder subDir.Path, True
+            If Err.Number = 0 Then
+                WriteLog "Removed old backup: " & subDir.Name
+            Else
+                WriteLog "WARNING: Could not remove old backup " & subDir.Name & ": " & Err.Description
+                Err.Clear
+            End If
+        End If
+    Next
 End If
 WriteLog "=== Auto-Update finished ==="
 WScript.Quit 0

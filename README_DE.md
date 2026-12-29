@@ -5,7 +5,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey.svg)](https://microsoft.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-417%20passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-424%20passed-brightgreen.svg)
 ![Languages](https://img.shields.io/badge/languages-RU%20%7C%20EN%20%7C%20DE%20%7C%20UK%20%7C%20ZH%20%7C%20ES-blueviolet.svg)
 [![Security: Fail-Closed](https://img.shields.io/badge/security-DPAPI%20%2B%20Fail--Closed-blue.svg)](SECURITY.md)
 
@@ -147,7 +147,7 @@ pytest tests/ -q -rs
 
 *(Falls auf dem System ein lokaler HTTP-Proxy aktiv ist, setzen Sie `NO_PROXY=127.0.0.1,localhost` für lokale Loopback-Tests.)*
 
-Aktuelles Testergebnis für **v1.7.0**: **`417 passed, 2 skipped`** (0 Fehler).
+Aktuelles Testergebnis für **v1.7.0**: **`424 passed, 2 skipped`** (0 Fehler).
 
 ---
 

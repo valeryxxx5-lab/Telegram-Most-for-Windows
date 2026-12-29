@@ -554,7 +554,17 @@ class SettingsWindow:
 
                 zip_path = updater.download_and_verify_sync(info, progress_callback=_on_prog)
                 self.gui_queue.put(('update_status_label', t("gui.upd_applying", version=info.version)))
-                updater.launch_installer_and_shutdown(zip_path, target_version=info.version)
+                primary_bridge = None
+                if getattr(self, "app", None) and hasattr(self.app, "_get_primary_bridge"):
+                    primary_bridge = self.app._get_primary_bridge(require_active=True) or self.app._get_primary_bridge(require_active=False)
+                cfg = getattr(self, "config_manager", None) or getattr(getattr(self, "app", None), "config_manager", None)
+                launch_kw = {"target_version": info.version}
+                allowed_uid = getattr(cfg, "allowed_user_id", None) if cfg else None
+                if allowed_uid:
+                    launch_kw["notify_chat_id"] = allowed_uid
+                if primary_bridge and getattr(primary_bridge, "bridge_id", None):
+                    launch_kw["notify_bridge_id"] = primary_bridge.bridge_id
+                updater.launch_installer_and_shutdown(zip_path, **launch_kw)
             except Exception as ex:
                 err_txt = t("gui.upd_status_error", error=ex)
                 self.gui_queue.put(('update_status_label', err_txt))

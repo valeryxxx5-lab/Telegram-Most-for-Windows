@@ -4018,6 +4018,8 @@ class TelegramBridgeCore:
                         zip_path,
                         target_version=info.version,
                         notify_chat_id=chat_id,
+                        notify_bridge_id=self.bridge_id,
+                        notify_thread_id=thread_id,
                     )
                 except Exception as upd_err:
                     await self.send_telegram_message(chat_id, t("updater.error_msg", error=upd_err), **t_kw)
