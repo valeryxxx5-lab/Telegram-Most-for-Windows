@@ -40,10 +40,11 @@ class TestUserbotMediaCapture(unittest.IsolatedAsyncioTestCase):
 
         registered_handler = None
 
-        def fake_on_message(flt=None):
+        def fake_on_message(flt=None, group=0):
             def decorator(fn):
                 nonlocal registered_handler
-                registered_handler = fn
+                if group == 0:
+                    registered_handler = fn
                 return fn
             return decorator
 
@@ -51,6 +52,7 @@ class TestUserbotMediaCapture(unittest.IsolatedAsyncioTestCase):
              patch("src.utils.dpapi_helper.unprotect_secret", return_value="dummy_hash"):
             mock_client = MagicMock()
             mock_client.on_message = fake_on_message
+            mock_client.on_raw_update = MagicMock(return_value=lambda fn: fn)
             mock_client.on_disconnect = MagicMock(return_value=lambda fn: fn)
             mock_client.start = AsyncMock(side_effect=RuntimeError("stop_after_init"))
             mock_client_cls.return_value = mock_client

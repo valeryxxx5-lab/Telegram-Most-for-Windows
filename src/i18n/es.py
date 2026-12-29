@@ -372,6 +372,7 @@ STRINGS = {
     "tg.draft_timeout_err": "TIMEOUT: tiempo de espera de MTProto agotado (12s)",
     "tg.draft_cancelled_toast": "Cancelado",
     "tg.draft_cancelled_msg": "❌ Envío cancelado",
+    "tg.draft_already_replied": "✅ Ya respondiste manualmente — borrador descartado.",
     "tg.draft_options_header": "📝 **Opciones de respuesta para {target}**:",
     "tg.draft_option_block": "\n{badge} **Opción {num}:**\n> {text}",
     "tg.draft_option_btn": "{badge} Opción {num}: {preview}",
@@ -613,5 +614,6 @@ STRINGS = {
     "tg.topics_bound_ok": "✅ Este tema ha quedado vinculado a: `{target}`.",
     "tg.topics_not_in_topic": "ℹ️ Entra primero en un tema concreto (o usa la creación automática).",
     "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) sigue trabajando (pasos: {steps}, ~{mins} min)…",
+    "tg.hermes_waiting_extended": "⏳ Hermes (`{profile}`) sigue activo preparando la respuesta (~{mins} min) — ampliando la espera (+{ext_mins} min)…",
     "tg.hermes_request_accepted": "⏳ Solicitud enviada a Hermes (`{profile}`), esperando respuesta…",
 }

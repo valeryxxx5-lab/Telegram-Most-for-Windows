@@ -18,7 +18,7 @@ def _read_app_version(root: Path) -> str:
         m = re.search(r'^__version__\s*=\s*"([^"]+)"', updater_py.read_text(encoding="utf-8", errors="ignore"), re.MULTILINE)
         if m:
             return m.group(1).strip()
-    return "1.6.0"
+    return "1.7.0"
 
 
 def _write_version_info_file(root: Path, version_str: str) -> Path:

@@ -157,7 +157,21 @@ class TelegramBridgeCore:
         self._topic_rename_locks: OrderedDict[int, asyncio.Lock] = OrderedDict()
         self._topic_rename_cooldowns: OrderedDict[int, float] = OrderedDict()
         self._topic_rename_tasks: set = set()
-        self._last_antigravity_thread_id: Optional[int] = None
+        raw_last_ag_tid = bridge_config.get("last_antigravity_thread_id")
+        self._last_antigravity_thread_id: Optional[int] = (
+            raw_last_ag_tid
+            if isinstance(raw_last_ag_tid, int) and not isinstance(raw_last_ag_tid, bool) and raw_last_ag_tid > 0
+            else None
+        )
+        self._last_sent_message_id: Optional[int] = None
+        self._last_owner_outgoing_msg_id: Dict[int, int] = {}
+        raw_watcher_tid = bridge_config.get("watcher_thread_id")
+        self.watcher_thread_id: Optional[int] = (
+            raw_watcher_tid
+            if isinstance(raw_watcher_tid, int) and not isinstance(raw_watcher_tid, bool) and raw_watcher_tid > 0
+            else None
+        )
+        self.watcher_conversation_id: str = str(bridge_config.get("watcher_conversation_id", "") or "").strip()
         self._hermes_route_locks: Dict[str, asyncio.Lock] = {}
         self._topics_lock = asyncio.Lock()
 
@@ -625,10 +639,24 @@ class TelegramBridgeCore:
             if upd:
                 self.config_manager.update_bridge_config(self.bridge_id, upd)
 
+    def _set_last_antigravity_thread_id(self, tid: Optional[int]) -> None:
+        """Persists the most recently used Antigravity topic thread_id so restarts don't revert to topic #1."""
+        if not (isinstance(tid, int) and not isinstance(tid, bool) and tid > 0):
+            return
+        if self._last_antigravity_thread_id == tid:
+            return
+        self._last_antigravity_thread_id = tid
+        try:
+            self.config_manager.update_bridge_config(self.bridge_id, {"last_antigravity_thread_id": tid})
+        except Exception as e:
+            self.logger.debug(f"Could not persist last_antigravity_thread_id={tid}: {e}")
+
     def _get_antigravity_thread_id(self) -> Optional[int]:
         """Returns target Telegram topic thread_id for async Antigravity outbox messages, if topics exist."""
         if isinstance(self._last_antigravity_thread_id, int) and not isinstance(self._last_antigravity_thread_id, bool) and self._last_antigravity_thread_id > 0:
-            return self._last_antigravity_thread_id
+            route = (self._thread_routes or {}).get(str(self._last_antigravity_thread_id))
+            if route is None or (isinstance(route, dict) and route.get("backend") == "antigravity"):
+                return self._last_antigravity_thread_id
         for tid_str, route in (self._thread_routes or {}).items():
             if isinstance(route, dict) and route.get("backend") == "antigravity":
                 try:
@@ -638,6 +666,54 @@ class TelegramBridgeCore:
                 except (ValueError, TypeError):
                     continue
         return None
+
+    def _resolve_watched_destination(self) -> Tuple[Optional[int], str]:
+        """Resolves (telegram_thread_id, antigravity_conversation_id) for watched personal chats.
+
+        Dedicated watcher_thread_id / watcher_conversation_id always take precedence over
+        last_antigravity_thread_id and thread_routes iteration order.
+        """
+        routes = self._thread_routes or {}
+        ag_tid: Optional[int] = None
+
+        wtid = getattr(self, "watcher_thread_id", None)
+        if isinstance(wtid, int) and not isinstance(wtid, bool) and wtid > 0:
+            wroute = routes.get(str(wtid))
+            if wroute is None or (isinstance(wroute, dict) and wroute.get("backend") == "antigravity"):
+                ag_tid = wtid
+
+        wconv = str(getattr(self, "watcher_conversation_id", "") or "").strip()
+        if ag_tid is None and wconv:
+            for tid_str, route in routes.items():
+                if (
+                    isinstance(route, dict)
+                    and route.get("backend") == "antigravity"
+                    and str(route.get("conversation_id") or "").strip() == wconv
+                ):
+                    try:
+                        tid_int = int(tid_str)
+                        if tid_int > 0:
+                            ag_tid = tid_int
+                            break
+                    except (ValueError, TypeError):
+                        continue
+
+        if ag_tid is None:
+            ag_tid = self._get_antigravity_thread_id()
+
+        if wconv:
+            ag_conv_id = wconv
+        elif getattr(self, "backend_type", "antigravity") == "antigravity":
+            ag_conv_id = self.active_conversation_id or self.config_manager.active_conversation_id
+        else:
+            ag_conv_id = self.config_manager.active_conversation_id
+
+        if not wconv and ag_tid is not None:
+            _b, _p, ag_route_conv = self._get_thread_route(ag_tid)
+            if ag_route_conv:
+                ag_conv_id = ag_route_conv
+
+        return ag_tid, ag_conv_id
 
     async def _run_hermes_prompt_task(
         self,
@@ -673,6 +749,15 @@ class TelegramBridgeCore:
                 else:
                     await self.edit_telegram_message(chat_id, progress_msg_id, msg_txt)
 
+            async def _on_extend(elapsed: int, _reason: str) -> None:
+                nonlocal progress_msg_id
+                mins = max(1, int(elapsed) // 60)
+                msg_txt = t("tg.hermes_waiting_extended", profile=eff_profile or "default", mins=mins, ext_mins=5)
+                if progress_msg_id is None:
+                    progress_msg_id = await self.send_telegram_message_return_id(chat_id, msg_txt, **t_kw)
+                else:
+                    await self.edit_telegram_message(chat_id, progress_msg_id, msg_txt)
+
             try:
                 try:
                     progress_msg_id = await self.send_telegram_message_return_id(
@@ -691,6 +776,7 @@ class TelegramBridgeCore:
                     backend_type="hermes",
                     hermes_profile=eff_profile,
                     on_progress=_on_progress,
+                    on_extend=_on_extend,
                     manage_thinking=False,
                 )
             finally:
@@ -745,6 +831,7 @@ class TelegramBridgeCore:
         backend_type: Optional[str] = None,
         hermes_profile: Optional[str] = None,
         on_progress: Optional[Callable[[int, int], Any]] = None,
+        on_extend: Optional[Callable[[int, str], Any]] = None,
         manage_thinking: bool = True,
     ) -> bool:
         """Sends user message to the configured backend (Antigravity Agent Core or Hermes CLI)."""
@@ -760,8 +847,14 @@ class TelegramBridgeCore:
                 }
                 if on_progress is not None:
                     send_kwargs["on_progress"] = on_progress
+                if on_extend is not None:
+                    send_kwargs["on_extend"] = on_extend
                 ok, reply, resolved_sid = await self._hermes_backend.send_prompt(text, **send_kwargs)
             except Exception as hermes_ex:
+                logger.warning(
+                    f"Hermes exception (profile={eff_profile!r}, sid={conversation_id!r}): {hermes_ex}",
+                    exc_info=True,
+                )
                 if manage_thinking:
                     self._mark_thinking_done(chat_id, tid)
                 await self.send_telegram_message(chat_id, t("tg.hermes_err", error=str(hermes_ex)), **t_kw)
@@ -781,6 +874,9 @@ class TelegramBridgeCore:
             if ok:
                 await self.send_telegram_message(chat_id, reply, reply_markup=kb, **t_kw)
                 return True
+            logger.warning(
+                f"Hermes error (profile={eff_profile!r}, sid={resolved_sid or conversation_id!r}): {reply}"
+            )
             await self.send_telegram_message(chat_id, t("tg.hermes_err", error=reply), **t_kw)
             return False
 
@@ -801,7 +897,7 @@ class TelegramBridgeCore:
                 pass
 
         if isinstance(message_thread_id, int) and message_thread_id > 0:
-            self._last_antigravity_thread_id = message_thread_id
+            self._set_last_antigravity_thread_id(message_thread_id)
             self._schedule_topic_name_sync(chat_id, message_thread_id)
 
         if not conversation_id:
@@ -953,6 +1049,7 @@ class TelegramBridgeCore:
         
         chunks = split_telegram_message(text, max_chunk_size=4000)
         results = []
+        self._last_sent_message_id = None
         t_kw = self._thread_kw(message_thread_id)
         
         client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
@@ -993,6 +1090,10 @@ class TelegramBridgeCore:
                             success = r.status_code == 200 and data.get("ok", False)
                     if not success:
                         self.logger.warning(f"sendMessage failed: HTTP {r.status_code} - {(r.text or '')[:300]}")
+                    else:
+                        mid = (data.get("result") or {}).get("message_id")
+                        if isinstance(mid, int):
+                            self._last_sent_message_id = mid
                     results.append(success)
                 except Exception as e:
                     self.logger.error(f"Error sending telegram message chunk: {e}")
@@ -1038,6 +1139,10 @@ class TelegramBridgeCore:
                                 success = r.status_code == 200 and data.get("ok", False)
                         if not success:
                             self.logger.warning(f"sendMessage failed: HTTP {r.status_code} - {(r.text or '')[:300]}")
+                        else:
+                            mid = (data.get("result") or {}).get("message_id")
+                            if isinstance(mid, int):
+                                self._last_sent_message_id = mid
                         results.append(success)
                     except Exception as e:
                         self.logger.error(f"Error sending telegram message chunk: {e}")
@@ -1170,11 +1275,19 @@ class TelegramBridgeCore:
             self.logger.error(f"Error in edit_forum_topic({message_thread_id}, {clean_name!r}): {e}")
             return False, str(e)
 
-    async def edit_telegram_message(self, chat_id: int, message_id: int, text: str) -> Tuple[bool, Optional[int]]:
+    async def edit_telegram_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, Optional[int]]:
         """Edits an existing Telegram message. Returns (success, retry_after)."""
         import httpx
         url = f"{self.api_url}/editMessageText"
-        payload = {"chat_id": chat_id, "message_id": message_id, "text": text}
+        payload: Dict[str, Any] = {"chat_id": chat_id, "message_id": message_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
         client = self._http_client if (self._http_client and not self._http_client.is_closed) else None
         try:
             if client:
@@ -1851,6 +1964,95 @@ class TelegramBridgeCore:
             ])
         return {"inline_keyboard": buttons}
 
+    def _resolve_target_chat_id_int(self, target_chat_id: Any, target_user: Any = None) -> int:
+        if target_chat_id is not None:
+            raw = str(target_chat_id).strip()
+            if raw.isdigit() or (raw.startswith("-") and raw[1:].isdigit()):
+                return int(raw)
+        if target_user and hasattr(self.config_manager, "get_watched_targets"):
+            t_norm = str(target_user).strip().lower().lstrip("@")
+            try:
+                for item in self.config_manager.get_watched_targets():
+                    c_id = int(item.get("chat_id", 0) or 0)
+                    if c_id == 0:
+                        continue
+                    i_name = str(item.get("name", "")).strip().lower()
+                    i_uname = str(item.get("username", "")).strip().lower().lstrip("@")
+                    i_id = str(item.get("id", "")).strip().lower()
+                    if t_norm in (i_name, i_uname, i_id):
+                        return c_id
+            except Exception:
+                pass
+        return 0
+
+    def _get_last_owner_outgoing_msg_id(self, target_chat_id: Any) -> int:
+        cid = self._resolve_target_chat_id_int(target_chat_id)
+        if cid == 0:
+            return 0
+        local_id = int(self._last_owner_outgoing_msg_id.get(cid, 0))
+        watcher_id = 0
+        watcher = getattr(self, "userbot_watcher", None)
+        if watcher is not None and hasattr(watcher, "get_last_outgoing_msg_id"):
+            try:
+                watcher_id = int(watcher.get_last_outgoing_msg_id(cid) or 0)
+            except Exception:
+                watcher_id = 0
+        return max(local_id, watcher_id)
+
+    async def on_owner_replied_in_chat(self, chat_id: int, outgoing_msg_id: int, is_manual: bool = True) -> int:
+        """Dismisses pending draft cards for chat_id when the owner replies manually."""
+        cid = int(chat_id or 0)
+        out_id = int(outgoing_msg_id or 0)
+        if cid == 0:
+            return 0
+        if out_id > self._last_owner_outgoing_msg_id.get(cid, 0):
+            self._last_owner_outgoing_msg_id[cid] = out_id
+        if not is_manual:
+            return 0
+
+        dismissed_drafts: List[Tuple[str, Dict[str, Any]]] = []
+        async with self._drafts_lock:
+            for d_id, draft in list(self._pending_drafts.items()):
+                if draft.get("in_flight"):
+                    continue
+                d_cid = draft.get("target_chat_id_int")
+                if not d_cid:
+                    d_cid = self._resolve_target_chat_id_int(
+                        draft.get("target_chat_id") or draft.get("recipient_chat_id") or draft.get("chat_id"),
+                        draft.get("target_user"),
+                    )
+                if d_cid != cid:
+                    continue
+                d_reply_to = draft.get("reply_to_message_id")
+                try:
+                    d_reply_to_int = int(d_reply_to) if d_reply_to else 0
+                except (ValueError, TypeError):
+                    d_reply_to_int = 0
+                if d_reply_to_int > 0 and out_id > 0 and d_reply_to_int > out_id:
+                    continue
+                dismissed_drafts.append((d_id, self._pending_drafts.pop(d_id)))
+
+        for d_id, draft in dismissed_drafts:
+            b_chat_id = draft.get("bot_chat_id")
+            b_msg_id = draft.get("bot_message_id")
+            if b_chat_id and b_msg_id:
+                base = str(draft.get("bot_message_text") or "").strip()[:3800]
+                note = t("tg.draft_already_replied")
+                new_text = f"{base}\n\n{note}" if base else note
+                try:
+                    await self.edit_telegram_message(
+                        b_chat_id,
+                        b_msg_id,
+                        new_text,
+                        reply_markup={"inline_keyboard": []},
+                    )
+                except Exception as ed_err:
+                    self.logger.debug(f"Could not edit dismissed draft {d_id}: {ed_err}")
+            self.logger.info(
+                f"Dismissed pending draft {d_id} for chat {cid}: owner replied manually (out_msg_id={out_id})"
+            )
+        return len(dismissed_drafts)
+
     async def on_watched_message_received(
         self,
         sender_name: str,
@@ -1922,7 +2124,10 @@ class TelegramBridgeCore:
             if sender_name:
                 self._last_watched_msg_id[sender_name] = last_msg_id
         reply_to_val = last_msg_id or self._last_watched_msg_id.get(effective_recipient_id)
+        ag_tid, ag_conv_id = self._resolve_watched_destination()
+        ag_t_kw = self._thread_kw(ag_tid)
         outbox_resolved = str(self.outbox_dir.resolve())
+        thread_json_part = f', "message_thread_id": {ag_tid}' if ag_tid is not None else ""
         routing_block = (
             f"\n\n🎯 ПАРАМЕТРЫ МАРШРУТИЗАЦИИ (ZERO-SEARCH — НЕ ИЩИ В SETTINGS.JSON):\n"
             f'- target: "userbot"\n'
@@ -1930,8 +2135,9 @@ class TelegramBridgeCore:
             f'- recipient_name: "{safe_recipient_name}"\n'
             f'- reply_to_message_id: {reply_to_val or ""}\n'
             f'- bot: "{self.bridge_id}" (bridge: "{self.bridge_name}", outbox: "{outbox_resolved}")\n'
-            f"- Формат JSON в outbox (поддерживаются кнопки быстрого выбора вариантов):\n"
-            f'  {{"target": "userbot", "bot": "{self.bridge_id}", "chat_id": {effective_recipient_id}, '
+            + (f"- message_thread_id: {ag_tid}\n" if ag_tid is not None else "")
+            + f"- Формат JSON в outbox (поддерживаются кнопки быстрого выбора вариантов):\n"
+            f'  {{"target": "userbot", "bot": "{self.bridge_id}"{thread_json_part}, "chat_id": {effective_recipient_id}, '
             f'"reply_to_message_id": {reply_to_val if reply_to_val else "null"}, '
             f'"target_user": "{safe_recipient_name}", "options": ["Вариант 1", "Вариант 2", "Вариант 3"]}}'
         )
@@ -1944,13 +2150,6 @@ class TelegramBridgeCore:
             f"(bot: '{self.bridge_id}', outbox: '{self.outbox_dir}')."
         )
 
-        ag_tid = self._get_antigravity_thread_id()
-        ag_t_kw = self._thread_kw(ag_tid)
-        ag_conv_id = self.config_manager.active_conversation_id or self.active_conversation_id
-        if ag_tid is not None:
-            _b, _p, ag_route_conv = self._get_thread_route(ag_tid)
-            if ag_route_conv:
-                ag_conv_id = ag_route_conv
         await self.send_telegram_message(allowed_id, notification, **ag_t_kw)
         await self.forward_to_agent(
             allowed_id,
@@ -3877,7 +4076,13 @@ class TelegramBridgeCore:
 
                         new_tid, err_desc = await self.create_forum_topic(chat_id, lbl)
                         if new_tid:
-                            init_conv = (self.config_manager.active_conversation_id or self.active_conversation_id) if bk == "antigravity" else ""
+                            if bk == "antigravity":
+                                if getattr(self, "backend_type", "antigravity") == "antigravity":
+                                    init_conv = self.active_conversation_id or self.config_manager.active_conversation_id
+                                else:
+                                    init_conv = self.config_manager.active_conversation_id
+                            else:
+                                init_conv = ""
                             self._thread_routes[str(new_tid)] = {
                                 "backend": bk,
                                 "hermes_profile": pf,
@@ -3925,7 +4130,10 @@ class TelegramBridgeCore:
                         await self.send_telegram_message(chat_id, t("tg.topics_not_in_topic"), **t_kw)
                     return
                 if callback_data == "tp_bind:antigravity":
-                    init_ag = (self.config_manager.active_conversation_id or self.active_conversation_id) if getattr(self, "backend_type", "antigravity") == "antigravity" else self.config_manager.active_conversation_id
+                    if getattr(self, "backend_type", "antigravity") == "antigravity":
+                        init_ag = self.active_conversation_id or self.config_manager.active_conversation_id
+                    else:
+                        init_ag = self.config_manager.active_conversation_id
                     self._thread_routes[str(thread_id)] = {
                         "backend": "antigravity",
                         "hermes_profile": "",
@@ -4846,51 +5054,96 @@ class TelegramBridgeCore:
                                         or (self._last_watched_msg_id.get(target_user) if target_user else None)
                                         or (self._last_watched_msg_id.get(target_label) if target_label else None)
                                     )
-                                    async with self._drafts_lock:
-                                        while len(self._pending_drafts) >= 500:
-                                            self._pending_drafts.pop(next(iter(self._pending_drafts)), None)
-                                        self._pending_drafts[draft_id] = {
-                                            "target_user": target_label,
-                                            "target_chat_id": target_chat_id,
-                                            "recipient_chat_id": target_chat_id,
-                                            "chat_id": target_chat_id,
-                                            "reply_to_message_id": reply_to_msg_id,
-                                            "text": text_msg or (options_list[0] if options_list else ""),
-                                            "options": options_list,
-                                            "created_at": time.time(),
-                                        }
 
-                                    if options_list:
-                                        num_badges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"]
-                                        kb_rows = []
-                                        body_lines = [t("tg.draft_options_header", target=target_label)]
-                                        if text_msg:
-                                            body_lines.append(f"_{text_msg}_")
-                                        for idx, opt_text in enumerate(options_list):
-                                            badge = num_badges[idx] if idx < len(num_badges) else f"{idx + 1}."
-                                            body_lines.append(t("tg.draft_option_block", badge=badge, num=idx + 1, text=opt_text))
-                                            preview = opt_text.replace("\n", " ")[:24]
-                                            kb_rows.append([{
-                                                "text": t("tg.draft_option_btn", badge=badge, num=idx + 1, preview=preview),
-                                                "callback_data": f"w_opt:{draft_id}:{idx}",
-                                            }])
-                                        kb_rows.append([{"text": t("tg.draft_btn_cancel"), "callback_data": f"w_can:{draft_id}"}])
-                                        menu = {"inline_keyboard": kb_rows}
-                                        msg = "\n".join(body_lines)
-                                    else:
-                                        menu = {
-                                            "inline_keyboard": [
-                                                [{"text": t("tg.draft_btn_send"), "callback_data": f"w_send:{draft_id}"}],
-                                                [{"text": t("tg.draft_btn_cancel"), "callback_data": f"w_can:{draft_id}"}],
-                                            ]
-                                        }
-                                        msg = t("tg.draft_single_header", target=target_label, text=text_msg)
+                                    resolved_cid_int = self._resolve_target_chat_id_int(target_chat_id, target_user)
+                                    try:
+                                        reply_to_int = int(reply_to_msg_id) if reply_to_msg_id else 0
+                                    except (ValueError, TypeError):
+                                        reply_to_int = 0
 
-                                    ag_t_kw = self._thread_kw(self._get_antigravity_thread_id())
-                                    success = await self.send_telegram_message(chat_id, msg, reply_markup=menu, **ag_t_kw)
-                                    if not success:
+                                    is_stale_draft = False
+                                    if resolved_cid_int and reply_to_int > 0:
+                                        last_out_id = self._get_last_owner_outgoing_msg_id(resolved_cid_int)
+                                        if last_out_id > reply_to_int:
+                                            self.logger.info(
+                                                f"Skipping stale userbot draft for chat {resolved_cid_int}: "
+                                                f"owner already replied (out_msg_id={last_out_id} > reply_to={reply_to_int})."
+                                            )
+                                            success = True
+                                            handled_by_us = True
+                                            is_stale_draft = True
+
+                                    if not is_stale_draft:
                                         async with self._drafts_lock:
-                                            self._pending_drafts.pop(draft_id, None)
+                                            while len(self._pending_drafts) >= 500:
+                                                self._pending_drafts.pop(next(iter(self._pending_drafts)), None)
+                                            self._pending_drafts[draft_id] = {
+                                                "target_user": target_label,
+                                                "target_chat_id": target_chat_id,
+                                                "target_chat_id_int": resolved_cid_int,
+                                                "recipient_chat_id": target_chat_id,
+                                                "chat_id": target_chat_id,
+                                                "reply_to_message_id": reply_to_msg_id,
+                                                "text": text_msg or (options_list[0] if options_list else ""),
+                                                "options": options_list,
+                                                "created_at": time.time(),
+                                            }
+
+                                        if options_list:
+                                            num_badges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"]
+                                            kb_rows = []
+                                            body_lines = [t("tg.draft_options_header", target=target_label)]
+                                            if text_msg:
+                                                body_lines.append(f"_{text_msg}_")
+                                            for idx, opt_text in enumerate(options_list):
+                                                badge = num_badges[idx] if idx < len(num_badges) else f"{idx + 1}."
+                                                body_lines.append(t("tg.draft_option_block", badge=badge, num=idx + 1, text=opt_text))
+                                                preview = opt_text.replace("\n", " ")[:24]
+                                                kb_rows.append([{
+                                                    "text": t("tg.draft_option_btn", badge=badge, num=idx + 1, preview=preview),
+                                                    "callback_data": f"w_opt:{draft_id}:{idx}",
+                                                }])
+                                            kb_rows.append([{"text": t("tg.draft_btn_cancel"), "callback_data": f"w_can:{draft_id}"}])
+                                            menu = {"inline_keyboard": kb_rows}
+                                            msg = "\n".join(body_lines)
+                                        else:
+                                            menu = {
+                                                "inline_keyboard": [
+                                                    [{"text": t("tg.draft_btn_send"), "callback_data": f"w_send:{draft_id}"}],
+                                                    [{"text": t("tg.draft_btn_cancel"), "callback_data": f"w_can:{draft_id}"}],
+                                                ]
+                                            }
+                                            msg = t("tg.draft_single_header", target=target_label, text=text_msg)
+
+                                        raw_draft_tid = reply_data.get("message_thread_id")
+                                        draft_tid: Optional[int] = None
+                                        try:
+                                            if raw_draft_tid is not None and int(raw_draft_tid) > 0:
+                                                draft_tid = int(raw_draft_tid)
+                                        except (ValueError, TypeError):
+                                            draft_tid = None
+                                        if draft_tid is None:
+                                            draft_tid, _ = self._resolve_watched_destination()
+                                        ag_t_kw = self._thread_kw(draft_tid)
+                                        success = await self.send_telegram_message(chat_id, msg, reply_markup=menu, **ag_t_kw)
+                                        if not success:
+                                            async with self._drafts_lock:
+                                                self._pending_drafts.pop(draft_id, None)
+                                        else:
+                                            sent_msg_id = self._last_sent_message_id
+                                            async with self._drafts_lock:
+                                                if draft_id in self._pending_drafts:
+                                                    self._pending_drafts[draft_id]["bot_chat_id"] = chat_id
+                                                    self._pending_drafts[draft_id]["bot_message_id"] = sent_msg_id
+                                                    self._pending_drafts[draft_id]["bot_message_text"] = msg
+                                            if resolved_cid_int and reply_to_int > 0:
+                                                post_out_id = self._get_last_owner_outgoing_msg_id(resolved_cid_int)
+                                                if post_out_id > reply_to_int:
+                                                    await self.on_owner_replied_in_chat(
+                                                        resolved_cid_int,
+                                                        post_out_id,
+                                                        is_manual=True,
+                                                    )
                                 
                             else:
                                 target_bot = reply_data.get("bot")

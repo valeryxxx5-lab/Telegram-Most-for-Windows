@@ -126,11 +126,22 @@ def _extract_typing_chat_id(update) -> Optional[int]:
 
 
 class MessageBatcher:
-    def __init__(self, callback: Callable, batch_debounce_sec: float = 25.0, batch_max_wait_sec: float = 60.0, typing_extension_sec: float = 10.0, loop: Optional[asyncio.AbstractEventLoop] = None):
+    def __init__(
+        self,
+        callback: Callable,
+        batch_debounce_sec: float = 25.0,
+        batch_max_wait_sec: float = 60.0,
+        typing_extension_sec: float = 10.0,
+        loop: Optional[asyncio.AbstractEventLoop] = None,
+        live_chat_debounce_sec: float = 90.0,
+        live_chat_window_sec: float = 180.0,
+    ):
         self.callback = callback
         self.batch_debounce_sec = batch_debounce_sec
         self.batch_max_wait_sec = batch_max_wait_sec
         self.typing_extension_sec = typing_extension_sec
+        self.live_chat_debounce_sec = live_chat_debounce_sec
+        self.live_chat_window_sec = live_chat_window_sec
         self.loop = loop or asyncio.get_event_loop()
         
         self.batches: Dict[int, List[Dict[str, Any]]] = {}
@@ -140,8 +151,33 @@ class MessageBatcher:
         self.flush_tasks: Dict[int, asyncio.Task] = {}
         self.media_paths: Dict[int, List[str]] = {}
         self.last_msg_ids: Dict[int, int] = {}
+        self.live_chat_until: Dict[int, float] = {}
         
         self._lock = threading.Lock()
+
+    def mark_owner_manual_reply(self, chat_id: int) -> None:
+        if self.live_chat_window_sec <= 0:
+            return
+        with self._lock:
+            self.live_chat_until[int(chat_id)] = time.time() + self.live_chat_window_sec
+
+    def cancel_chat(self, chat_id: int, up_to_msg_id: Optional[int] = None) -> bool:
+        with self._lock:
+            if chat_id not in self.batches:
+                return False
+            if up_to_msg_id is not None and self.last_msg_ids.get(chat_id, 0) > int(up_to_msg_id):
+                return False
+            task = self.flush_tasks.pop(chat_id, None)
+            if task and not task.done():
+                task.cancel()
+            self.batches.pop(chat_id, None)
+            self.media_paths.pop(chat_id, None)
+            self.last_msg_ids.pop(chat_id, None)
+            self.first_msg_time.pop(chat_id, None)
+            self.last_msg_time.pop(chat_id, None)
+            self.typing_time.pop(chat_id, None)
+        logger.info(f"MessageBatcher: Cancelled pending batch for chat {chat_id} (owner replied, out_msg_id={up_to_msg_id})")
+        return True
 
     def add_message(self, chat_id: int, message_data: Dict[str, Any], media_path: Optional[str] = None, msg_id: int = 0):
         with self._lock:
@@ -181,19 +217,27 @@ class MessageBatcher:
                     if chat_id not in self.batches:
                         return
                     now = time.time()
+                    in_live = now < self.live_chat_until.get(chat_id, 0.0)
+                    if in_live:
+                        eff_debounce = max(self.batch_debounce_sec, self.live_chat_debounce_sec)
+                        eff_max_wait = max(self.batch_max_wait_sec, eff_debounce + 30.0)
+                    else:
+                        eff_debounce = self.batch_debounce_sec
+                        eff_max_wait = self.batch_max_wait_sec
+
                     time_since_first = now - self.first_msg_time.get(chat_id, now)
                     time_since_last = now - self.last_msg_time.get(chat_id, now)
                     time_since_typing = now - self.typing_time.get(chat_id, 0)
                     
                     # Check max wait
-                    if time_since_first >= self.batch_max_wait_sec:
+                    if time_since_first >= eff_max_wait:
                         break
                         
                     # Check typing extension
                     if time_since_typing < self.typing_extension_sec:
-                        wait_time = min(self.typing_extension_sec - time_since_typing, self.batch_max_wait_sec - time_since_first)
+                        wait_time = min(self.typing_extension_sec - time_since_typing, eff_max_wait - time_since_first)
                     else:
-                        wait_time = min(self.batch_debounce_sec - time_since_last, self.batch_max_wait_sec - time_since_first)
+                        wait_time = min(eff_debounce - time_since_last, eff_max_wait - time_since_first)
                     
                     if wait_time <= 0:
                         break
@@ -268,10 +312,17 @@ class MessageBatcher:
 
 
 class UserbotWatcher:
-    def __init__(self, config_manager, bridge_loop: Optional[asyncio.AbstractEventLoop] = None, on_message_callback: Optional[Callable] = None):
+    def __init__(
+        self,
+        config_manager,
+        bridge_loop: Optional[asyncio.AbstractEventLoop] = None,
+        on_message_callback: Optional[Callable] = None,
+        on_outgoing_callback: Optional[Callable] = None,
+    ):
         self.config_manager = config_manager
         self.bridge_loop = bridge_loop
         self.on_message_callback = on_message_callback
+        self.on_outgoing_callback = on_outgoing_callback
         self.client: Optional[Client] = None
         self._watcher_loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
@@ -279,11 +330,18 @@ class UserbotWatcher:
         self.status = "STOPPED"
         self._status_lock = threading.Lock()
         self._save_state_lock = threading.Lock()
+        self._outgoing_lock = threading.Lock()
+        self._history_write_lock = threading.Lock()
         self._self_user_id: Optional[int] = None
         self._last_send_error: Optional[Tuple[str, str]] = None
         self._is_mtproto_online = False
         self._disconnect_event: Optional[asyncio.Event] = None
         self._seen_messages = deque(maxlen=500)
+        self._last_outgoing_msg_id: Dict[int, int] = {}
+        self._bridge_sending_inflight: Dict[int, int] = {}
+        self._bridge_sending_any: int = 0
+        self._bridge_sent_msg_ids = deque(maxlen=200)
+        self._history_seen_ids = deque(maxlen=1000)
         self.token_bucket = TokenBucket(minute_limit=30, hour_limit=100, cooldown_seconds=900.0)
         self.resolve_limiter = UsernameResolveLimiter(max_per_hour=5)
         self.batcher: Optional[MessageBatcher] = None
@@ -294,6 +352,7 @@ class UserbotWatcher:
         self._catch_up_lock: Optional[asyncio.Lock] = None
         self._last_seen_msg_id: Dict[int, int] = {}
         self._last_online_wall_ts: float = time.time()
+        self._startup_sync_task: Optional[asyncio.Task] = None
 
         try:
             if hasattr(self.config_manager, "get_watched_targets"):
@@ -305,6 +364,110 @@ class UserbotWatcher:
                         self.resolve_limiter.record_resolved(uname, int(cid))
         except Exception as e:
             logger.warning(f"Failed to preload UsernameResolveLimiter cache: {e}")
+
+    def get_last_outgoing_msg_id(self, chat_id: int) -> int:
+        with self._outgoing_lock:
+            return int(self._last_outgoing_msg_id.get(int(chat_id), 0))
+
+    def _record_outgoing_msg_id(self, chat_id: int, msg_id: int) -> None:
+        cid = int(chat_id or 0)
+        mid = int(msg_id or 0)
+        if cid == 0 or mid <= 0:
+            return
+        with self._outgoing_lock:
+            if mid > self._last_outgoing_msg_id.get(cid, 0):
+                self._last_outgoing_msg_id[cid] = mid
+
+    @staticmethod
+    def _format_message_for_history(message) -> str:
+        body = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+        tag = ""
+        if getattr(message, "photo", None):
+            tag = "[Фото]"
+        elif getattr(message, "voice", None):
+            dur = getattr(message.voice, "duration", 0) or 0
+            tag = f"[Голосовое {dur}с]" if dur else "[Голосовое]"
+        elif getattr(message, "video_note", None):
+            tag = "[Кружок]"
+        elif getattr(message, "video", None):
+            tag = "[Видео]"
+        elif getattr(message, "sticker", None):
+            em = getattr(message.sticker, "emoji", "") or ""
+            tag = f"[Стикер {em}]".strip()
+        elif getattr(message, "audio", None):
+            tag = "[Аудио]"
+        elif getattr(message, "animation", None):
+            tag = "[GIF]"
+        elif getattr(message, "document", None):
+            fn = getattr(message.document, "file_name", "") or "файл"
+            tag = f"[Документ: {fn}]"
+        elif getattr(message, "location", None):
+            tag = "[Геолокация]"
+        elif getattr(message, "contact", None):
+            tag = "[Контакт]"
+        elif getattr(message, "poll", None):
+            tag = "[Опрос]"
+        if tag and body:
+            return f"{tag} {body}"
+        return body or tag
+
+    def _append_secretary_history(
+        self,
+        chat_id: int,
+        msg_id: int,
+        is_outgoing: bool,
+        text: str,
+        timestamp: float = 0.0,
+    ) -> None:
+        if not text:
+            return
+        watcher_cfg = (self.config_manager.get("watcher", {}) or {}) if hasattr(self.config_manager, "get") else {}
+        raw_dir = str(watcher_cfg.get("secretary_history_dir", "") or "").strip()
+        if not raw_dir:
+            return
+        cid = int(chat_id or 0)
+        mid = int(msg_id or 0)
+        if cid == 0:
+            return
+        if mid > 0:
+            dedup = (cid, mid)
+            with self._history_write_lock:
+                if dedup in self._history_seen_ids:
+                    return
+                self._history_seen_ids.append(dedup)
+
+        clean_text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if "\n" in clean_text:
+            clean_text = "\n    ".join(clean_text.split("\n"))
+        date_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp or time.time()))
+
+        def _write():
+            try:
+                contacts_root = Path(raw_dir)
+                if not contacts_root.is_dir():
+                    return
+                prefix = f"{cid}_"
+                matches = sorted(
+                    p for p in contacts_root.iterdir()
+                    if p.is_dir() and p.name.startswith(prefix)
+                )
+                if not matches:
+                    return
+                folder = matches[0]
+                label = folder.name.split("_", 1)[1] if "_" in folder.name else "Собеседник"
+                who = "Я" if is_outgoing else (label or "Собеседник")
+                hist_path = folder / "history.txt"
+                line = f"[{date_str}] {who}: {clean_text}\n"
+                with self._history_write_lock:
+                    with open(hist_path, "a", encoding="utf-8") as hf:
+                        hf.write(line)
+            except Exception as he:
+                logger.debug(f"UserbotWatcher: Failed to append secretary history for chat {cid}: {he}")
+
+        if self._watcher_loop and self._watcher_loop.is_running():
+            self._watcher_loop.run_in_executor(None, _write)
+        else:
+            _write()
 
     def _get_sync_state_path(self) -> Path:
         return self.config_manager.base_dir / "userbot_sync_state.json"
@@ -319,6 +482,10 @@ class UserbotWatcher:
                     self.last_date = data.get("last_date", 0)
                     self._last_online_wall_ts = data.get("last_wall_ts", time.time())
                     self._last_seen_msg_id = {int(k): int(v) for k, v in data.get("last_seen_msg_id", {}).items()}
+                    with self._outgoing_lock:
+                        self._last_outgoing_msg_id = {
+                            int(k): int(v) for k, v in data.get("last_outgoing_msg_id", {}).items()
+                        }
                     seen = data.get("seen_messages", [])
                     self._seen_messages.clear()
                     for item in seen:
@@ -331,11 +498,14 @@ class UserbotWatcher:
     def _save_sync_state(self):
         state_path = self._get_sync_state_path()
         # W7: Snapshot mutable collections before handing off to executor thread
+        with self._outgoing_lock:
+            outgoing_snapshot = dict(self._last_outgoing_msg_id)
         data = {
             "last_pts": self.last_pts,
             "last_date": self.last_date,
             "last_wall_ts": self._last_online_wall_ts,
             "last_seen_msg_id": dict(self._last_seen_msg_id),
+            "last_outgoing_msg_id": outgoing_snapshot,
             "seen_messages": list(self._seen_messages)
         }
         
@@ -428,9 +598,33 @@ class UserbotWatcher:
                     elif isinstance(diff, (raw_types.updates.Difference, raw_types.updates.DifferenceSlice)):
                         users = {u.id: u for u in diff.users}
                         chats = {c.id: c for c in diff.chats}
-                        
+
+                        def _peer_to_chat_id(peer) -> int:
+                            if isinstance(peer, raw_types.PeerUser):
+                                return int(peer.user_id)
+                            if isinstance(peer, raw_types.PeerChat):
+                                return -int(peer.chat_id)
+                            if isinstance(peer, raw_types.PeerChannel):
+                                return int(f"-100{peer.channel_id}")
+                            return 0
+
+                        for raw_m in diff.new_messages:
+                            if isinstance(raw_m, raw_types.MessageEmpty):
+                                continue
+                            if getattr(raw_m, "out", False):
+                                out_cid = _peer_to_chat_id(getattr(raw_m, "peer_id", None))
+                                out_mid = int(getattr(raw_m, "id", 0) or 0)
+                                if out_cid and out_mid > 0:
+                                    self._record_outgoing_msg_id(out_cid, out_mid)
+                                    if self.batcher:
+                                        self.batcher.cancel_chat(out_cid, up_to_msg_id=out_mid)
+
                         for raw_m in diff.new_messages:
                             if isinstance(raw_m, raw_types.MessageEmpty) or getattr(raw_m, "out", False):
+                                continue
+                            in_cid = _peer_to_chat_id(getattr(raw_m, "peer_id", None))
+                            in_mid = int(getattr(raw_m, "id", 0) or 0)
+                            if in_cid and in_mid > 0 and self.get_last_outgoing_msg_id(in_cid) >= in_mid:
                                 continue
                             try:
                                 parsed = await pyrogram.types.Message._parse(self.client, raw_m, users, chats)
@@ -498,11 +692,20 @@ class UserbotWatcher:
                     await asyncio.sleep(0.25)
                 try:
                     watermark_id = self._last_seen_msg_id.get(cid, 0)
+                    last_out_id = self.get_last_outgoing_msg_id(cid)
                     missed_msgs = []
                     async for hist_msg in self.client.get_chat_history(cid, limit=limit):
-                        if not hist_msg or getattr(hist_msg, "outgoing", False):
+                        if not hist_msg:
                             continue
                         m_id = getattr(hist_msg, "id", 0) or getattr(hist_msg, "message_id", 0) or 0
+                        if getattr(hist_msg, "outgoing", False):
+                            if m_id:
+                                self._record_outgoing_msg_id(cid, m_id)
+                                if m_id > self._last_seen_msg_id.get(cid, 0):
+                                    self._last_seen_msg_id[cid] = m_id
+                            break
+                        if last_out_id > 0 and m_id <= last_out_id:
+                            break
                         m_ts = hist_msg.date.timestamp() if getattr(hist_msg, "date", None) else 0.0
                         if (cid, m_id) in self._seen_messages:
                             continue
@@ -530,6 +733,152 @@ class UserbotWatcher:
             if delivered_any:
                 self._last_online_wall_ts = time.time()
                 self._save_sync_state()
+
+    def _cleanup_stale_media_temps(self, max_age_sec: float = 600.0) -> int:
+        """Removes stale watched_*.temp files left behind by interrupted Pyrogram downloads."""
+        removed = 0
+        try:
+            temp_dir = getattr(self.config_manager, "temp_dir", None)
+            if not temp_dir:
+                return 0
+            temp_path = Path(temp_dir)
+            if not temp_path.is_dir():
+                return 0
+            now = time.time()
+            for p in temp_path.glob("watched_*.temp"):
+                try:
+                    if not p.is_file():
+                        continue
+                    if (now - p.stat().st_mtime) >= max_age_sec:
+                        p.unlink()
+                        removed += 1
+                except OSError:
+                    pass
+            if removed:
+                logger.info(f"UserbotWatcher: Cleaned up {removed} stale watched_*.temp file(s).")
+        except Exception as e:
+            logger.debug(f"UserbotWatcher: Failed to clean stale media temp files: {e}")
+        return removed
+
+    @staticmethod
+    def _remove_temp_download_file(dest_path: str) -> None:
+        for candidate in (f"{dest_path}.temp",):
+            try:
+                if os.path.exists(candidate):
+                    os.remove(candidate)
+            except OSError:
+                pass
+
+    async def _download_watched_media(
+        self,
+        message,
+        dest_path: str,
+        timeout_sec: float = 60.0,
+        max_attempts: int = 2,
+        retry_delay_sec: float = 3.0,
+    ) -> Optional[str]:
+        """Downloads watched media with strict per-attempt timeout, temp cleanup, and retry."""
+        eff_timeout = max(0.05, float(timeout_sec))
+        eff_attempts = max(1, int(max_attempts))
+        eff_delay = max(0.0, float(retry_delay_sec))
+        chat_id = getattr(getattr(message, "chat", None), "id", 0) or 0
+        msg_id = getattr(message, "id", None) or getattr(message, "message_id", 0) or 0
+
+        for attempt in range(1, eff_attempts + 1):
+            target_msg = message
+            if attempt > 1 and self.client and chat_id and msg_id and hasattr(self.client, "get_messages"):
+                try:
+                    refreshed = await asyncio.wait_for(
+                        self.client.get_messages(chat_id, msg_id),
+                        timeout=min(10.0, eff_timeout),
+                    )
+                    if refreshed and (getattr(refreshed, "photo", None) or getattr(refreshed, "document", None)):
+                        target_msg = refreshed
+                except asyncio.CancelledError:
+                    self._remove_temp_download_file(dest_path)
+                    raise
+                except Exception as ref_err:
+                    logger.debug(
+                        f"UserbotWatcher: Could not refresh message {chat_id}:{msg_id} before retry: {ref_err}"
+                    )
+
+            try:
+                downloaded = await asyncio.wait_for(
+                    target_msg.download(file_name=dest_path),
+                    timeout=eff_timeout,
+                )
+                if downloaded:
+                    dl_str = str(downloaded)
+                    if os.path.exists(dl_str) and os.path.getsize(dl_str) == 0:
+                        logger.warning(
+                            f"UserbotWatcher: Empty media file downloaded for chat {chat_id} msg {msg_id} "
+                            f"(attempt {attempt}/{eff_attempts})."
+                        )
+                        try:
+                            os.remove(dl_str)
+                        except OSError:
+                            pass
+                        downloaded = None
+                    else:
+                        if attempt > 1:
+                            logger.info(
+                                f"UserbotWatcher: Media download succeeded on retry {attempt}/{eff_attempts} "
+                                f"for chat {chat_id} msg {msg_id}."
+                            )
+                        return dl_str
+                else:
+                    logger.warning(
+                        f"UserbotWatcher: Media download returned empty result for chat {chat_id} msg {msg_id} "
+                        f"(attempt {attempt}/{eff_attempts})."
+                    )
+                self._remove_temp_download_file(dest_path)
+            except asyncio.TimeoutError:
+                self._remove_temp_download_file(dest_path)
+                logger.warning(
+                    f"UserbotWatcher: Media download timed out after {eff_timeout:.1f}s for chat {chat_id} "
+                    f"msg {msg_id} (attempt {attempt}/{eff_attempts})."
+                )
+            except asyncio.CancelledError:
+                self._remove_temp_download_file(dest_path)
+                raise
+            except Exception as ex:
+                self._remove_temp_download_file(dest_path)
+                log_fn = logger.warning if attempt < eff_attempts else logger.error
+                log_fn(
+                    f"UserbotWatcher: Failed to download watched media in chat {chat_id} msg {msg_id} "
+                    f"(attempt {attempt}/{eff_attempts}): {ex}"
+                )
+
+            if attempt < eff_attempts and eff_delay > 0:
+                await asyncio.sleep(eff_delay)
+
+        return None
+
+    def _self_heal_status_if_connected(self, reason: str = "") -> bool:
+        """Restores ACTIVE only from DISCONNECTED when the underlying Pyrogram client is actually connected."""
+        if not self._running or not self.client or not getattr(self.client, "is_connected", False):
+            return False
+        if self.get_status() != "DISCONNECTED":
+            return False
+        self._is_mtproto_online = True
+        self.set_status("ACTIVE")
+        if self._disconnect_event:
+            try:
+                if self._watcher_loop and self._watcher_loop.is_running():
+                    try:
+                        running_loop = asyncio.get_running_loop()
+                    except RuntimeError:
+                        running_loop = None
+                    if running_loop is self._watcher_loop:
+                        self._disconnect_event.clear()
+                    else:
+                        self._watcher_loop.call_soon_threadsafe(self._disconnect_event.clear)
+                else:
+                    self._disconnect_event.clear()
+            except Exception:
+                pass
+        logger.info(f"UserbotWatcher: Self-healed status DISCONNECTED -> ACTIVE ({reason}).")
+        return True
 
     def set_status(self, new_status: str):
         with self._status_lock:
@@ -572,13 +921,17 @@ class UserbotWatcher:
         b_debounce = float(watcher_config.get('batch_debounce_sec', 25.0))
         b_max_wait = float(watcher_config.get('batch_max_wait_sec', 60.0))
         t_ext = float(watcher_config.get('typing_extension_sec', 10.0))
+        live_debounce = float(watcher_config.get('live_chat_debounce_sec', 90.0))
+        live_window = float(watcher_config.get('live_chat_window_sec', 180.0))
         
         self.batcher = MessageBatcher(
             callback=_dispatch_batch,
             batch_debounce_sec=b_debounce,
             batch_max_wait_sec=b_max_wait,
             typing_extension_sec=t_ext,
-            loop=self._watcher_loop
+            loop=self._watcher_loop,
+            live_chat_debounce_sec=live_debounce,
+            live_chat_window_sec=live_window,
         )
         
         try:
@@ -595,6 +948,7 @@ class UserbotWatcher:
     async def _init_and_run(self):
         self._sync_lock = asyncio.Lock()
         self._load_sync_state()
+        self._cleanup_stale_media_temps()
 
         watcher_config = self.config_manager.get("watcher", {})
         if not watcher_config.get("enabled", True):
@@ -639,6 +993,7 @@ class UserbotWatcher:
                 return
             if getattr(message, "from_user", None) and (getattr(message.from_user, "is_self", False) is True):
                 return
+            self._self_heal_status_if_connected("incoming update")
 
             try:
                 chat_id = message.chat.id
@@ -708,6 +1063,12 @@ class UserbotWatcher:
                     f"watched={is_watched}, text='{text[:60]}'"
                 )
                 
+                if is_watched:
+                    msg_ts = getattr(message, "date", None) and message.date.timestamp() or time.time()
+                    hist_text = self._format_message_for_history(message)
+                    if hist_text:
+                        self._append_secretary_history(chat_id, msg_id, is_outgoing=False, text=hist_text, timestamp=msg_ts)
+
                 media_path = None
                 if is_watched:
                     has_photo = bool(getattr(message, "photo", None))
@@ -735,12 +1096,26 @@ class UserbotWatcher:
                                 raw_ext = Path(getattr(doc, "file_name", "") or "img.png").suffix.lower()
                                 safe_ext = raw_ext if raw_ext in ALLOWED_IMG_EXTS else ".png"
                                 dest_path = str(temp_dir / f"watched_doc_{ts_ms}_{msg_id}{safe_ext}")
+                            w_cfg = (self.config_manager.get("watcher", {}) or {}) if hasattr(self.config_manager, "get") else {}
                             try:
-                                downloaded = await message.download(file_name=dest_path)
-                                if downloaded:
-                                    media_path = str(downloaded)
-                            except Exception as ex:
-                                logger.error(f"Failed to download watched media in chat {chat_id}: {ex}")
+                                dl_timeout = float(w_cfg.get("media_download_timeout_sec", 60.0))
+                            except (TypeError, ValueError):
+                                dl_timeout = 60.0
+                            try:
+                                dl_retries = max(0, min(5, int(w_cfg.get("media_download_retries", 1))))
+                            except (TypeError, ValueError):
+                                dl_retries = 1
+                            try:
+                                dl_retry_delay = max(0.0, float(w_cfg.get("media_download_retry_delay_sec", 3.0)))
+                            except (TypeError, ValueError):
+                                dl_retry_delay = 3.0
+                            media_path = await self._download_watched_media(
+                                message,
+                                dest_path,
+                                timeout_sec=dl_timeout,
+                                max_attempts=1 + dl_retries,
+                                retry_delay_sec=dl_retry_delay,
+                            )
 
                 if is_watched and (text or media_path):
                     if self.batcher:
@@ -815,11 +1190,72 @@ class UserbotWatcher:
             if self._disconnect_event:
                 self._disconnect_event.set()
 
+        async def outgoing_message_handler(client, message):
+            if not message or not message.chat:
+                return
+            self._self_heal_status_if_connected("outgoing update")
+            try:
+                chat_id = int(message.chat.id)
+                if self._self_user_id is not None and chat_id == self._self_user_id:
+                    return
+                msg_id = int(getattr(message, "id", None) or getattr(message, "message_id", 0) or 0)
+                if msg_id <= 0:
+                    return
+
+                is_watched_chat = False
+                if hasattr(self.config_manager, "get_watched_targets"):
+                    try:
+                        targets = self.config_manager.get_watched_targets()
+                        is_watched_chat = any(int(t.get("chat_id", 0) or 0) == chat_id for t in targets)
+                    except Exception:
+                        pass
+                in_batch = bool(self.batcher and chat_id in self.batcher.batches)
+                if not is_watched_chat and not in_batch:
+                    return
+
+                with self._outgoing_lock:
+                    sent_by_bridge = (
+                        (chat_id, msg_id) in self._bridge_sent_msg_ids
+                        or self._bridge_sending_inflight.get(chat_id, 0) > 0
+                        or self._bridge_sending_any > 0
+                    )
+                is_manual = not sent_by_bridge
+
+                self._record_outgoing_msg_id(chat_id, msg_id)
+                if msg_id > self._last_seen_msg_id.get(chat_id, 0):
+                    self._last_seen_msg_id[chat_id] = msg_id
+                self._last_online_wall_ts = time.time()
+                self._save_sync_state()
+
+                msg_ts = getattr(message, "date", None) and message.date.timestamp() or time.time()
+                hist_text = self._format_message_for_history(message)
+                if hist_text:
+                    self._append_secretary_history(chat_id, msg_id, is_outgoing=True, text=hist_text, timestamp=msg_ts)
+
+                if self.batcher:
+                    self.batcher.cancel_chat(chat_id, up_to_msg_id=msg_id)
+                    if is_manual:
+                        self.batcher.mark_owner_manual_reply(chat_id)
+
+                if self.on_outgoing_callback:
+                    try:
+                        res = self.on_outgoing_callback(chat_id, msg_id, is_manual)
+                        if asyncio.iscoroutine(res):
+                            if self.bridge_loop and self.bridge_loop.is_running():
+                                asyncio.run_coroutine_threadsafe(res, self.bridge_loop)
+                            else:
+                                asyncio.create_task(res)
+                    except Exception as cb_err:
+                        logger.error(f"Error executing on_outgoing_callback: {cb_err}")
+            except Exception as e:
+                logger.error(f"Error in UserbotWatcher outgoing_message_handler: {e}")
+
         async def _register_client_handlers():
             if hasattr(self.client, "dispatcher") and hasattr(self.client.dispatcher, "groups"):
                 self.client.dispatcher.groups.clear()
             self.client.on_raw_update(group=1)(raw_typing_handler)
             self.client.on_message(filters.incoming & ~filters.me & ~filters.bot)(message_handler)
+            self.client.on_message(filters.outgoing & ~filters.bot, group=2)(outgoing_message_handler)
             self.client.on_disconnect()(disconnect_handler)
             await asyncio.sleep(0.01)
 
@@ -854,17 +1290,42 @@ class UserbotWatcher:
                         self._disconnect_event.clear()
                         self.set_status("ACTIVE")
                         logger.info("UserbotWatcher: Connected and listening for personal chat updates.")
-                        
-                        await self._sync_difference(message_handler)
-                        try:
-                            await self._catch_up_missed_messages(message_handler, self._last_online_wall_ts)
-                        except Exception as cu_err:
-                            logger.warning(f"UserbotWatcher: Startup _catch_up_missed_messages error: {cu_err}")
 
-                        try:
-                            await self.scan_and_enrich_all_targets()
-                        except Exception as se_err:
-                            logger.warning(f"UserbotWatcher: Startup scan_and_enrich_all_targets error: {se_err}")
+                        if self._startup_sync_task and not self._startup_sync_task.done():
+                            self._startup_sync_task.cancel()
+
+                        async def _run_startup_sync():
+                            try:
+                                await asyncio.wait_for(self._sync_difference(message_handler), timeout=180.0)
+                            except asyncio.CancelledError:
+                                raise
+                            except asyncio.TimeoutError:
+                                logger.warning("UserbotWatcher: Startup _sync_difference timed out after 180s.")
+                            except Exception as sd_err:
+                                logger.warning(f"UserbotWatcher: Startup _sync_difference error: {sd_err}")
+
+                            try:
+                                await asyncio.wait_for(
+                                    self._catch_up_missed_messages(message_handler, self._last_online_wall_ts),
+                                    timeout=120.0,
+                                )
+                            except asyncio.CancelledError:
+                                raise
+                            except asyncio.TimeoutError:
+                                logger.warning("UserbotWatcher: Startup _catch_up_missed_messages timed out after 120s.")
+                            except Exception as cu_err:
+                                logger.warning(f"UserbotWatcher: Startup _catch_up_missed_messages error: {cu_err}")
+
+                            try:
+                                await asyncio.wait_for(self.scan_and_enrich_all_targets(), timeout=60.0)
+                            except asyncio.CancelledError:
+                                raise
+                            except asyncio.TimeoutError:
+                                logger.warning("UserbotWatcher: Startup scan_and_enrich_all_targets timed out after 60s.")
+                            except Exception as se_err:
+                                logger.warning(f"UserbotWatcher: Startup scan_and_enrich_all_targets error: {se_err}")
+
+                        self._startup_sync_task = asyncio.create_task(_run_startup_sync())
 
                     last_tick_wall = time.time()
                     woke_from_sleep = False
@@ -904,12 +1365,17 @@ class UserbotWatcher:
                     if self._running and not self._is_mtproto_online:
                         logger.info("UserbotWatcher: Connection lost detected, will reconnect in 5s...")
                         self.set_status("DISCONNECTED")
+                        if self._startup_sync_task and not self._startup_sync_task.done():
+                            self._startup_sync_task.cancel()
                         try:
                             if self.client.is_initialized:
                                 await self.client.stop()
                         except Exception:
                             pass
-                        await self._interruptible_sleep(5)
+                        if self._running:
+                            if self._disconnect_event:
+                                self._disconnect_event.clear()
+                            await self._interruptible_sleep(5)
 
                 except AuthKeyUnregistered:
                     logger.warning("AuthKeyUnregistered: Session is invalid or revoked. Disabling UserbotWatcher.")
@@ -932,6 +1398,12 @@ class UserbotWatcher:
                         pass
                     await self._interruptible_sleep(5)
         finally:
+            if self._startup_sync_task and not self._startup_sync_task.done():
+                self._startup_sync_task.cancel()
+                try:
+                    await self._startup_sync_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             if hasattr(self, "batcher") and self.batcher:
                 try:
                     await self.batcher.flush_all()
@@ -1098,6 +1570,7 @@ class UserbotWatcher:
             return False
 
     def send_reaction_threadsafe(self, target_user: Any, message_id: int, emoji: str):
+        self._self_heal_status_if_connected("send_reaction check")
         if not self._watcher_loop or self.get_status() != "ACTIVE":
             self._set_last_send_error("OFFLINE", t("watcher.err_inactive"))
             fut = concurrent.futures.Future()
@@ -1161,14 +1634,34 @@ class UserbotWatcher:
                     pass
 
             logger.info(f"UserbotWatcher sending message to resolved recipient: {recipient} (input: {target_user})")
-            if reply_to_message_id is not None:
-                try:
-                    msg = await self.client.send_message(recipient, text, reply_to_message_id=reply_to_message_id)
-                except Exception as send_err:
-                    logger.warning(f"Failed to send with reply_to_message_id={reply_to_message_id}, falling back... error: {send_err}")
+            with self._outgoing_lock:
+                if isinstance(recipient, int):
+                    self._bridge_sending_inflight[recipient] = self._bridge_sending_inflight.get(recipient, 0) + 1
+                else:
+                    self._bridge_sending_any += 1
+            try:
+                if reply_to_message_id is not None:
+                    try:
+                        msg = await self.client.send_message(recipient, text, reply_to_message_id=reply_to_message_id)
+                    except Exception as send_err:
+                        logger.warning(f"Failed to send with reply_to_message_id={reply_to_message_id}, falling back... error: {send_err}")
+                        msg = await self.client.send_message(recipient, text)
+                else:
                     msg = await self.client.send_message(recipient, text)
-            else:
-                msg = await self.client.send_message(recipient, text)
+                if msg and getattr(msg, "chat", None) and getattr(msg, "id", None):
+                    sent_cid = int(msg.chat.id)
+                    sent_mid = int(msg.id)
+                    with self._outgoing_lock:
+                        self._bridge_sent_msg_ids.append((sent_cid, sent_mid))
+                    self._record_outgoing_msg_id(sent_cid, sent_mid)
+            finally:
+                with self._outgoing_lock:
+                    if isinstance(recipient, int):
+                        self._bridge_sending_inflight[recipient] = max(0, self._bridge_sending_inflight.get(recipient, 1) - 1)
+                        if self._bridge_sending_inflight[recipient] == 0:
+                            self._bridge_sending_inflight.pop(recipient, None)
+                    else:
+                        self._bridge_sending_any = max(0, self._bridge_sending_any - 1)
                     
             if msg and msg.chat and isinstance(target_user, str):
                 self.resolve_limiter.record_resolved(str(target_user), msg.chat.id)
@@ -1198,6 +1691,7 @@ class UserbotWatcher:
             return None
 
     def send_user_message_threadsafe(self, target_user: str, text: str, reply_to_message_id: Optional[int] = None):
+        self._self_heal_status_if_connected("send_user_message check")
         if not self._watcher_loop or self.get_status() != "ACTIVE":
             self._set_last_send_error("OFFLINE", t("watcher.err_inactive"))
             fut = concurrent.futures.Future()

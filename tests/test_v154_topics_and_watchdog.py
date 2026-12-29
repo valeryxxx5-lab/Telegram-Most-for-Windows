@@ -77,7 +77,9 @@ class TestV154VersionAndWatchdog(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_single_source_of_truth_version_156(self):
-        self.assertRegex(APP_VERSION, r"^1\.5\.\d+$")
+        self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
+        ver_tuple = tuple(int(p) for p in APP_VERSION.split("."))
+        self.assertGreaterEqual(ver_tuple, (1, 5, 6))
         root = Path(__file__).resolve().parent.parent
         iss_txt = (root / "installer_build" / "TelegramMost.iss").read_text(encoding="utf-8")
         self.assertIn(f'#define AppVersion "{APP_VERSION}"', iss_txt)

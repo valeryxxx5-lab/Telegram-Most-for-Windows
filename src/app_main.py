@@ -686,6 +686,22 @@ class TelegramMostApplication:
 
 
 
+    def _on_owner_replied_in_chat(
+        self,
+        chat_id: int,
+        outgoing_msg_id: int,
+        is_manual: bool = True,
+    ) -> None:
+        """Notifies all running bridges that the owner replied in a watched chat."""
+        with self._bridges_lock:
+            bridges = list(self.bridges.values())
+        for b in bridges:
+            if b and b._loop and b._loop.is_running() and hasattr(b, "on_owner_replied_in_chat"):
+                asyncio.run_coroutine_threadsafe(
+                    b.on_owner_replied_in_chat(chat_id, outgoing_msg_id, is_manual=is_manual),
+                    b._loop,
+                )
+
     def _start_gateway_server(self) -> None:
 
         """Initializes and starts LocalGatewayServer in a dedicated background worker thread."""
@@ -826,7 +842,9 @@ class TelegramMostApplication:
 
                 bridge_loop=None,
 
-                on_message_callback=self._on_watched_message_received
+                on_message_callback=self._on_watched_message_received,
+
+                on_outgoing_callback=self._on_owner_replied_in_chat
 
             )
 

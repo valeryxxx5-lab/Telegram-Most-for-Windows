@@ -365,6 +365,7 @@ STRINGS = {
     "tg.draft_timeout_err": "超时：等待 MTProto 响应超时 (12s)",
     "tg.draft_cancelled_toast": "已取消",
     "tg.draft_cancelled_msg": "❌ 发送已取消",
+    "tg.draft_already_replied": "✅ 您已亲自回复 — 草稿已取消。",
     "tg.draft_options_header": "📝 **回复 {target} 的候选方案**：",
     "tg.draft_option_block": "\n{badge} **方案 {num}：**\n> {text}",
     "tg.draft_option_btn": "{badge} 方案 {num}：{preview}",
@@ -606,5 +607,6 @@ STRINGS = {
     "tg.topics_bound_ok": "✅ 当前话题已绑定至：`{target}`。",
     "tg.topics_not_in_topic": "ℹ️ 请先进入一个具体话题（或使用自动创建话题）。",
     "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) 仍在处理中（步数：{steps}，约 {mins} 分钟）…",
+    "tg.hermes_waiting_extended": "⏳ Hermes (`{profile}`) 仍在运行并生成回复（约 {mins} 分钟）— 已延长等待（+{ext_mins} 分钟）…",
     "tg.hermes_request_accepted": "⏳ 请求已发送给 Hermes (`{profile}`)，正在等待回复…",
 }

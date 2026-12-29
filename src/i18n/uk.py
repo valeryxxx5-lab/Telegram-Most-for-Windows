@@ -372,6 +372,7 @@ STRINGS = {
     "tg.draft_timeout_err": "TIMEOUT: перевищено час очікування відповіді від MTProto (12 сек)",
     "tg.draft_cancelled_toast": "Скасовано",
     "tg.draft_cancelled_msg": "❌ Надсилання скасовано",
+    "tg.draft_already_replied": "✅ Ви вже відповіли самі — чернетку знято.",
     "tg.draft_options_header": "📝 **Варіанти відповіді для {target}**:",
     "tg.draft_option_block": "\n{badge} **Варіант {num}:**\n> {text}",
     "tg.draft_option_btn": "{badge} Варіант {num}: {preview}",
@@ -613,5 +614,6 @@ STRINGS = {
     "tg.topics_bound_ok": "✅ Цю тему прив'язано до: `{target}`.",
     "tg.topics_not_in_topic": "ℹ️ Спочатку зайдіть усередину потрібної теми (або натисніть автостворення).",
     "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) ще виконує завдання (кроків: {steps}, ~{mins} хв)…",
+    "tg.hermes_waiting_extended": "⏳ Hermes (`{profile}`) живий і ще готує відповідь (~{mins} хв) — подовжую очікування (+{ext_mins} хв)…",
     "tg.hermes_request_accepted": "⏳ Запит передано Hermes (`{profile}`), очікую відповідь…",
 }

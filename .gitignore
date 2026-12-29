@@ -65,8 +65,14 @@ docs_internal/
 *_AUDIT*
 *AUDIT*
 *HERMES*
+!src/services/hermes_backend.py
+!tests/test_v162_hermes_compression_and_encoding.py
+!tests/test_v164_hermes_clean_reply.py
 *NEMOTRON*
 ROADMAP*
 *ТЗ*
 ПЛАН_*
 run_hermes*
+
+# Local private AI Secretary data (NEVER commit or publish)
+AI_Secretary/

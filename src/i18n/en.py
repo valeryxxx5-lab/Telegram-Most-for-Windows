@@ -372,6 +372,7 @@ STRINGS = {
     "tg.draft_timeout_err": "TIMEOUT: MTProto response timed out (12s)",
     "tg.draft_cancelled_toast": "Cancelled",
     "tg.draft_cancelled_msg": "❌ Sending cancelled",
+    "tg.draft_already_replied": "✅ You already replied manually — draft dismissed.",
     "tg.draft_options_header": "📝 **Reply options for {target}**:",
     "tg.draft_option_block": "\n{badge} **Option {num}:**\n> {text}",
     "tg.draft_option_btn": "{badge} Option {num}: {preview}",
@@ -613,5 +614,6 @@ STRINGS = {
     "tg.topics_bound_ok": "✅ This topic is now bound to: `{target}`.",
     "tg.topics_not_in_topic": "ℹ️ Open a specific topic first (or use Auto-Create Topics).",
     "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) is still working (steps: {steps}, ~{mins} min)…",
+    "tg.hermes_waiting_extended": "⏳ Hermes (`{profile}`) is alive and still preparing the reply (~{mins} min) — extending wait (+{ext_mins} min)…",
     "tg.hermes_request_accepted": "⏳ Request sent to Hermes (`{profile}`), waiting for reply…",
 }

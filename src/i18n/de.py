@@ -369,6 +369,7 @@ STRINGS = {
     "tg.draft_timeout_err": "TIMEOUT: Zeitüberschreitung beim Warten auf MTProto (12s)",
     "tg.draft_cancelled_toast": "Abgebrochen",
     "tg.draft_cancelled_msg": "❌ Versand abgebrochen",
+    "tg.draft_already_replied": "✅ Sie haben bereits selbst geantwortet — Entwurf entfernt.",
     "tg.draft_options_header": "📝 **Antwortoptionen für {target}**:",
     "tg.draft_option_block": "\n{badge} **Option {num}:**\n> {text}",
     "tg.draft_option_btn": "{badge} Option {num}: {preview}",
@@ -610,5 +611,6 @@ STRINGS = {
     "tg.topics_bound_ok": "✅ Dieses Thema ist jetzt mit `{target}` verknüpft.",
     "tg.topics_not_in_topic": "ℹ️ Öffnen Sie zuerst ein Thema (oder nutzen Sie die automatische Erstellung).",
     "tg.hermes_working_progress": "⏳ Hermes (`{profile}`) arbeitet noch (Schritte: {steps}, ~{mins} Min.)…",
+    "tg.hermes_waiting_extended": "⏳ Hermes (`{profile}`) läuft noch und erstellt die Antwort (~{mins} Min.) — Wartezeit verlängert (+{ext_mins} Min.)…",
     "tg.hermes_request_accepted": "⏳ Anfrage an Hermes (`{profile}`) übergeben, warte auf Antwort…",
 }

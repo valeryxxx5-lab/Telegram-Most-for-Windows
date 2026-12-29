@@ -592,7 +592,20 @@ class ConfigManager:
             bridges = self._config.get("bridges", [])
             for b in bridges:
                 if b.get("id") == bridge_id:
-                    allowed_keys = ["name", "enabled", "bot_token", "conversation_id", "outbox_dir", "backend_type", "hermes_profile", "hide_reply_keyboard", "thread_routes"]
+                    allowed_keys = [
+                        "name",
+                        "enabled",
+                        "bot_token",
+                        "conversation_id",
+                        "outbox_dir",
+                        "backend_type",
+                        "hermes_profile",
+                        "hide_reply_keyboard",
+                        "thread_routes",
+                        "last_antigravity_thread_id",
+                        "watcher_thread_id",
+                        "watcher_conversation_id",
+                    ]
                     for k in allowed_keys:
                         if k in updates:
                             b[k] = copy.deepcopy(updates[k])
